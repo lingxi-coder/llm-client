@@ -19,6 +19,8 @@
 pub const PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[doc = include_str!("../docs/api.md")]
+pub use lingxi_provider_reports as daily_reports;
+
 pub mod api {}
 
 #[doc = include_str!("../docs/inference.md")]

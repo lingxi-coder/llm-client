@@ -503,3 +503,27 @@ async fn moonshot_requires_the_documented_code_status_and_data_envelope() {
         }
     );
 }
+
+#[tokio::test]
+async fn openrouter_date_range_uses_official_activity_and_management_scope() {
+    let http = Arc::new(ScriptedHttp::default());
+    http.reply("https://openrouter.ai/api/v1/credits", 403, json!({}));
+    http.reply(
+        "https://openrouter.ai/api/v1/activity",
+        200,
+        json!({"data":[]}),
+    );
+    let client = client(http.clone(), profile("openrouter"));
+    let mut query = AccountQuery::new(AccountIdentity::ApiKey);
+    query.management_credential = Some(Secret::new("fixture".into()));
+    query.since_unix = Some(1);
+    let snapshot = client.account_usage("openrouter", &query).await.unwrap();
+    assert!(
+        matches!(snapshot.token_usage, AccountMetric::Available { scope, .. } if scope.kind==AccountScopeKind::Account)
+    );
+    assert_request(
+        &http.requests()[1],
+        "https://openrouter.ai/api/v1/activity",
+        "fixture",
+    );
+}

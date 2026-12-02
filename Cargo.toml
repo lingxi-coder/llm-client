@@ -12,6 +12,7 @@ exclude = [".omx/**"]
 [workspace]
 members = [
     "crates/exact-text",
+    "crates/provider-reports",
     "vendor/lingxi-hyper",
     "vendor/lingxi-hyper-util",
     "vendor/lingxi-hyper-rustls",
@@ -32,6 +33,7 @@ tokenizer-glm = ["dep:tokenizers", "dep:xz2"]
 tokenizers-all = ["tokenizer-openai", "tokenizer-deepseek", "tokenizer-qwen", "tokenizer-kimi", "tokenizer-glm"]
 
 [dependencies]
+lingxi-provider-reports = { path = "crates/provider-reports" }
 lingxi-exact-text = { path = "crates/exact-text", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 jsonschema = { version = "0.46.3", default-features = false }

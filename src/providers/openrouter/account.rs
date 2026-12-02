@@ -38,7 +38,6 @@ impl AccountUsageSource for OpenRouter {
         report: &mut crate::account::AccountReport,
     ) -> Result<(), AccountFailure> {
         let query = context.query;
-        let _now = context.fetched_at_unix;
         let http = context.http();
         let result = report;
         result.unsupported();
@@ -79,8 +78,77 @@ impl AccountUsageSource for OpenRouter {
         } else {
             AccountMetric::CredentialRequired
         });
+        // Balance-only callers need no Analytics permission or additional request.
+        if query.since_unix.is_some() || query.until_unix.is_some() {
+            let scope = match &query.selector.api_key_id {
+                Some(hash) => AccountScope::new(AccountScopeKind::ApiKey, Some(hash.clone())),
+                None => AccountScope::new(AccountScopeKind::Account, None),
+            };
+            result.token_usage = Some(match &query.management_credential {
+                Some(key) => field_from_result(
+                    activity(context, key).await,
+                    scope,
+                    lingxi_provider_reports::OPENROUTER_ACTIVITY,
+                ),
+                None => AccountMetric::CredentialRequired,
+            });
+        }
         Ok(())
     }
+}
+
+async fn activity(
+    context: &AccountFetchContext<'_>,
+    key: &crate::protocol::Secret<String>,
+) -> Result<AccountTokenUsage, AccountFailure> {
+    use lingxi_provider_reports::Error;
+    let report = lingxi_provider_reports::openrouter(
+        context.query.selector.api_key_id.as_deref(),
+        context.fetched_at_unix,
+        |url| async move {
+            get_json(context.http(), url.into(), header_bearer(key))
+                .await
+                .map_err(|e| match e {
+                    AccountFailure::Unauthorized | AccountFailure::PermissionDenied => {
+                        Error::AccessDenied
+                    }
+                    AccountFailure::InvalidResponse => Error::InvalidReport,
+                    _ => Error::Unavailable,
+                })
+        },
+    )
+    .await;
+    let mut buckets = Vec::new();
+    for day in report
+        .map_err(|error| match error {
+            Error::AccessDenied => AccountFailure::PermissionDenied,
+            Error::InvalidReport => AccountFailure::InvalidResponse,
+            Error::Unavailable => AccountFailure::ProviderError,
+        })?
+        .days
+    {
+        let start = parse_iso_utc(&day.day).ok_or(AccountFailure::InvalidResponse)?;
+        let end = start + 86_400;
+        if end > context.range.0 && start < context.range.1 {
+            buckets.push(AccountTokenBucket {
+                start_unix: start,
+                end_unix: end,
+                model: None,
+                input_tokens: day.input,
+                output_tokens: day.output,
+                cached_input_tokens: day.cache_read,
+                cache_write_tokens: day.cache_write,
+                total_tokens: day
+                    .input
+                    .zip(day.output)
+                    .and_then(|(a, b)| a.checked_add(b)),
+            });
+        }
+    }
+    Ok(AccountTokenUsage {
+        lifetime_tokens: None,
+        buckets,
+    })
 }
 
 struct OpenRouterKeyDetails {

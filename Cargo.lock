@@ -1665,6 +1665,7 @@ dependencies = [
  "jiff",
  "jsonschema",
  "lingxi-exact-text",
+ "lingxi-provider-reports",
  "lingxi-reqwest",
  "regex",
  "ring",
@@ -1681,6 +1682,17 @@ dependencies = [
  "toml",
  "url",
  "xz2",
+]
+
+[[package]]
+name = "lingxi-provider-reports"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "jiff",
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
