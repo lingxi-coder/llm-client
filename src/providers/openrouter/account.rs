@@ -80,6 +80,15 @@ impl AccountUsageSource for OpenRouter {
         });
         // Balance-only callers need no Analytics permission or additional request.
         if query.since_unix.is_some() || query.until_unix.is_some() {
+            let selectors = &query.selector;
+            if selectors.workspace_id.is_some()
+                || selectors.project_id.is_some()
+                || selectors.organization_id.is_some()
+                || selectors.team_id.is_some()
+            {
+                result.token_usage = Some(AccountMetric::Unsupported);
+                return Ok(());
+            }
             let scope = match &query.selector.api_key_id {
                 Some(hash) => AccountScope::new(AccountScopeKind::ApiKey, Some(hash.clone())),
                 None => AccountScope::new(AccountScopeKind::Account, None),

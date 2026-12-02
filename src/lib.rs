@@ -18,9 +18,9 @@
 /// Version of the `lingxi-llm-client` package compiled into this application.
 pub const PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[doc = include_str!("../docs/api.md")]
 pub use lingxi_provider_reports as daily_reports;
 
+#[doc = include_str!("../docs/api.md")]
 pub mod api {}
 
 #[doc = include_str!("../docs/inference.md")]
