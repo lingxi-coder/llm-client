@@ -55,6 +55,32 @@ modes = ["enabled", "disabled"]
 budget = { support = "supported", dynamic = "unsupported" }
 effort = { support = "unknown" }
 
+[[model]]
+id = "qwen4-max"
+name = "Qwen4 Max"
+description = "Qwen flagship model for multimodal understanding, reasoning, and tool use."
+release_date = "2026-11-16"
+context_window = 1048576
+context = { sharedWindow = true }
+max_output = 131072
+input_modalities = ["text", "image", "video"]
+output_modalities = ["text"]
+tool_call = true
+reasoning = true
+structured_output = true
+temperature = true
+attachment = true
+family = "qwen4"
+open_weights = false
+
+[model.features]
+thinking = "supported"
+fast = "unsupported"
+sources = ["https://www.alibabacloud.com/help/en/model-studio/qwen4-max"]
+modes = ["enabled", "disabled"]
+budget = { support = "supported", dynamic = "unsupported", min_tokens = 1, max_tokens = 262144 }
+effort = { support = "unsupported" }
+
 [images.routes.primary]
 api = "qwen"
 base_url = "https://dashscope-us.aliyuncs.com/compatible-mode/v1"

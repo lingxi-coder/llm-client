@@ -649,6 +649,119 @@ source = "https://ai.google.dev/gemini-api/docs/pricing"
 verified_at = "2026-09-24"
 valid_from = { local = "2027-01-01T00:00:00" } # Unconfirmed zone: do not assume UTC or Pacific.
 [[model]]
+id = "gemini-4-argon"
+name = "Gemini 4 Argon"
+description = "Gemini model for complex reasoning and coding."
+release_date = "2026-10-13"
+context_window = 1048576
+context = { sharedWindow = true }
+max_output = 32768
+input_modalities = ["text", "image"]
+output_modalities = ["text"]
+tool_call = true
+reasoning = true
+structured_output = true
+temperature = true
+attachment = true
+family = "gemini-4"
+open_weights = false
+
+[model.pricing]
+input_per_million = 4
+cache_read_per_million = 0.2
+output_per_million = 20
+source = "https://aistudio.google.com/docs/pricing#gemini-4-argon"
+verified_at = "2026-11-18"
+
+[model.features]
+thinking = "supported"
+fast = "unknown"
+sources = ["https://aistudio.google.com/docs/openai"]
+modes = ["enabled", "adaptive"]
+budget = { support = "unsupported", dynamic = "unsupported" }
+effort = { support = "supported", levels = ["low", "medium", "high"] }
+
+[[model.pricing.rules]]
+service_tier = "standard"
+rates = { input_per_million = 2, cache_read_per_million = 0.10, output_per_million = 10 }
+source = "https://aistudio.google.com/docs/pricing#gemini-4-argon"
+verified_at = "2026-11-18"
+valid_until = { local = "2026-12-01T00:00:00" }
+
+[[model]]
+id = "gemini-4-carbon"
+name = "Gemini 4 Carbon"
+description = "Gemini model for demanding reasoning and software engineering."
+release_date = "2026-11-10"
+context_window = 1048576
+context = { sharedWindow = true }
+max_output = 32768
+input_modalities = ["text", "image"]
+output_modalities = ["text"]
+tool_call = true
+reasoning = true
+structured_output = true
+temperature = true
+attachment = true
+family = "gemini-4"
+open_weights = false
+
+[model.pricing]
+input_per_million = 4
+cache_read_per_million = 0.2
+output_per_million = 20
+source = "https://aistudio.google.com/docs/pricing#gemini-4-carbon"
+verified_at = "2026-11-18"
+
+[model.features]
+thinking = "supported"
+fast = "unknown"
+sources = ["https://aistudio.google.com/docs/openai"]
+modes = ["enabled", "adaptive"]
+budget = { support = "unsupported", dynamic = "unsupported" }
+effort = { support = "supported", levels = ["low", "medium", "high"] }
+
+[[model.pricing.rules]]
+service_tier = "standard"
+rates = { input_per_million = 2, cache_read_per_million = 0.10, output_per_million = 10 }
+source = "https://aistudio.google.com/docs/pricing#gemini-4-carbon"
+verified_at = "2026-11-18"
+valid_until = { local = "2026-12-01T00:00:00" }
+
+[[model]]
+id = "gemini-4-hydrogen"
+name = "Gemini 4 Hydrogen"
+description = "Gemini model for everyday coding and agent workflows."
+release_date = "2026-11-12"
+context_window = 1048576
+context = { sharedWindow = true }
+max_output = 65536
+input_modalities = ["text", "image"]
+output_modalities = ["text"]
+tool_call = true
+reasoning = true
+structured_output = true
+temperature = true
+attachment = true
+family = "gemini-4"
+open_weights = false
+
+[model.pricing]
+input_per_million = 1.5
+cache_read_per_million = 0.075
+output_per_million = 7.5
+source = "https://aistudio.google.com/docs/pricing#gemini-4-hydrogen"
+verified_at = "2026-11-18"
+
+[model.features]
+thinking = "supported"
+fast = "unknown"
+sources = ["https://aistudio.google.com/docs/openai"]
+modes = ["enabled", "adaptive"]
+budget = { support = "unsupported", dynamic = "unsupported" }
+effort = { support = "supported", levels = ["low", "medium", "high", "xhigh"] }
+
+[[model]]
 id = "gemini-flash-latest"
 name = "Gemini Flash Latest"
 description = "High-efficiency Gemini model for agentic workflows, coding, and multimodal reasoning"

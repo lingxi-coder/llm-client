@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "status": "documentation_evidence_matrix_not_runtime_configuration",
-  "evidence_date": "2026-10-09",
+  "evidence_date": "2026-11-18",
   "live_validation": "not_run",
   "scope": {
     "catalog_profiles": ["anthropic", "github-copilot", "grok-anthropic", "grok-responses", "grok", "openrouter"],
@@ -168,6 +168,7 @@
     "anthropic.api.mcp_tool_list_pinning": {"category": "hosted_tools", "scope": "service", "endpoint": "POST https://api.anthropic.com/v1/messages", "description": "Claude API mcp-client-2026-09-15 pinned tools and mcp_tool_listing replay; this positive record has no Foundry scope."}
   },
   "sources": {
+    "anthropic.model.claude-fable-5-2": {"url": "https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2", "evidence_date": "2026-11-18", "section": "Model availability and specifications"},
     "xai.batch_file": {"url": "https://docs.x.ai/developers/advanced-api-usage/batch-api", "evidence_date": "2026-09-27", "section": "File-based Batch: upload JSONL then create with input_file_id; sealed batch, 200 MB and 50,000 requests."},
     "anthropic.skills_overview": {"url": "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview", "evidence_date": "2026-09-27", "section": "Foundry Anthropic-hosted custom Skills upload and API behavior; Foundry excludes version content download."},
     "anthropic.files": {"url": "https://platform.claude.com/docs/en/build-with-claude/files", "evidence_date": "2026-09-27", "section": "File upload, metadata, paginated listing, ids[] batch lookup, generated-file download and deletion. Workspace scope and generated-files-only content access are independent of Messages model choice."},
@@ -245,6 +246,143 @@
       "catalog_path": "data/providers/anthropic.toml",
       "operation_ids": ["messages.json_schema", "messages.json_schema_with_citations", "messages.cache_automatic", "messages.cache_breakpoints", "messages.cache_ttl_1h", "messages.web_search", "messages.web_fetch", "messages.code_execution", "messages.programmatic_tools", "messages.tool_search", "messages.remote_mcp", "messages.browser_toolset", "messages.computer_toolset", "messages.file_search", "messages.background", "embeddings.create", "audio.transcribe", "audio.synthesize", "realtime.connect", "batch.submit"],
       "models": [
+        {
+          "model_id": "claude-fable-5-2",
+          "evidence_date": "2026-11-18",
+          "live_validation": "not_run",
+          "account_region_validation": "unknown",
+          "availability": {
+            "state": "documented",
+            "source_ids": [
+              "anthropic.model.claude-fable-5-2"
+            ],
+            "note": "Listed in official documentation. Account entitlement has not been tested."
+          },
+          "cells": {
+            "messages.json_schema": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "messages.json_schema_with_citations": {"status": "unsupported", "source_ids": ["anthropic.schema"], "basis": "explicit_limitation", "note": "Constrained JSON and citations are documented as incompatible."},
+            "messages.cache_automatic": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "messages.cache_breakpoints": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "messages.cache_ttl_1h": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "messages.web_search": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "messages.web_fetch": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "messages.code_execution": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "messages.programmatic_tools": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "messages.tool_search": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "messages.remote_mcp": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "messages.browser_toolset": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "messages.computer_toolset": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "messages.file_search": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "messages.background": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "embeddings.create": {"status": "unsupported", "source_ids": ["anthropic.embeddings"], "basis": "explicit_limitation", "note": "Anthropic offers no first-party embedding model."},
+            "audio.transcribe": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "audio.synthesize": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "realtime.connect": {
+              "status": "unknown",
+              "source_ids": [
+                "anthropic.model.claude-fable-5-2"
+              ],
+              "basis": "not_established"
+            },
+            "batch.submit": {"status": "supported", "source_ids": ["anthropic.batch", "anthropic.lifecycle"], "basis": "documented_family", "note": "Independent Messages Batch operation for active models."}
+          }
+        },
         {
           "model_id": "claude-fable-5",
           "evidence_date": "2026-09-25",
