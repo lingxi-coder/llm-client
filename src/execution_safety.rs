@@ -4,7 +4,11 @@
 //! still be unsafe to repeat after a particular failure; callers must also apply
 //! their transport, settlement, and retry policies.
 
-use crate::protocol::{ChatRequest, ContentBlock, JsonPayload, NativeExtension};
+use crate::codecs::openai::responses::MESSAGE_PHASE;
+use crate::protocol::{
+    ChatRequest, ContentBlock, JsonPayload, MessageRole, NativeExtension, ProtocolFamily,
+};
+use crate::response_json::FlatJsonKind;
 #[cfg(test)]
 use serde_json::Value;
 
@@ -38,8 +42,8 @@ pub fn request_replay_safety(request: &ChatRequest) -> RequestReplaySafety {
                         ..
                     } => toolset_name.is_some() || caller.as_ref().is_some_and(indirect_caller),
                     ContentBlock::ToolResult { toolset_name, .. } => toolset_name.is_some(),
-                    ContentBlock::ProviderContent { value, .. } => {
-                        native_content_may_execute(value)
+                    ContentBlock::ProviderContent { protocol, value } => {
+                        native_content_may_execute(message.role, *protocol, value)
                     }
                     _ => false,
                 })
@@ -74,9 +78,24 @@ fn indirect_caller(caller: &JsonPayload) -> bool {
     !caller.is_root_null() && caller.string_at("/type").as_deref() != Some("direct")
 }
 
-fn native_content_may_execute(value: &JsonPayload) -> bool {
+fn native_content_may_execute(
+    role: MessageRole,
+    protocol: ProtocolFamily,
+    value: &JsonPayload,
+) -> bool {
     match value.string_at("/type").as_deref() {
         Some("text" | "thinking" | "redacted_thinking" | "reasoning" | "chat_reasoning") => false,
+        Some(MESSAGE_PHASE) => {
+            // The Responses encoder replays this as assistant message metadata.
+            let known_phase = matches!(
+                value.string_at("/phase").as_deref(),
+                Some("commentary" | "final_answer")
+            ) || value.kind_at("/phase") == Some(FlatJsonKind::Null);
+            role != MessageRole::Assistant
+                || protocol != ProtocolFamily::OpenAiResponses
+                || !value.has_only_fields_at("", &["type", "phase"])
+                || !known_phase
+        }
         Some("tool_use") => {
             nonnull_field(value, "/toolset_name")
                 || (nonnull_field(value, "/caller") && !value.string_is("/caller/type", "direct"))
@@ -87,8 +106,7 @@ fn native_content_may_execute(value: &JsonPayload) -> bool {
 }
 
 fn nonnull_field(value: &JsonPayload, pointer: &str) -> bool {
-    value.raw_source_at(pointer).is_some()
-        && value.kind_at(pointer) != Some(crate::response_json::FlatJsonKind::Null)
+    value.raw_source_at(pointer).is_some() && value.kind_at(pointer) != Some(FlatJsonKind::Null)
 }
 
 #[cfg(test)]
@@ -134,6 +152,63 @@ mod tests {
             request_replay_safety(&request(direct)),
             RequestReplaySafety::Stateless
         );
+    }
+
+    #[test]
+    fn only_openai_assistant_message_phase_metadata_is_stateless() {
+        use MessageRole::{Assistant, User};
+        use ProtocolFamily::{AnthropicMessages, OpenAiResponses};
+        use RequestReplaySafety::{StatefulOrUnknown, Stateless};
+
+        let commentary = json!({"type":"responses_message_phase","phase":"commentary"});
+        for (role, protocol, value, expected) in [
+            (Assistant, OpenAiResponses, commentary.clone(), Stateless),
+            (
+                Assistant,
+                OpenAiResponses,
+                json!({"type":"responses_message_phase","phase":"final_answer"}),
+                Stateless,
+            ),
+            (User, OpenAiResponses, commentary.clone(), StatefulOrUnknown),
+            (Assistant, AnthropicMessages, commentary, StatefulOrUnknown),
+            (
+                Assistant,
+                OpenAiResponses,
+                json!({"type":"responses_message_phase"}),
+                StatefulOrUnknown,
+            ),
+            (
+                Assistant,
+                OpenAiResponses,
+                json!({"type":"responses_message_phase","phase":null}),
+                Stateless,
+            ),
+            (
+                Assistant,
+                OpenAiResponses,
+                json!({"type":"responses_message_phase","phase":{"id":"unknown_state"}}),
+                StatefulOrUnknown,
+            ),
+            (
+                Assistant,
+                OpenAiResponses,
+                json!({"type":"responses_message_phase","phase":"unknown_phase"}),
+                StatefulOrUnknown,
+            ),
+            (
+                Assistant,
+                OpenAiResponses,
+                json!({"type":"responses_message_phase","phase":"commentary","previous_response_id":"resp_old"}),
+                StatefulOrUnknown,
+            ),
+        ] {
+            let mut request = request(ContentBlock::ProviderContent {
+                protocol,
+                value: JsonPayload::from_generated_value(&value).unwrap(),
+            });
+            request.messages[0].role = role;
+            assert_eq!(request_replay_safety(&request), expected, "{value}");
+        }
     }
 
     #[test]
