@@ -8,6 +8,8 @@
 #[cfg(feature = "realtime-websocket")]
 mod websocket;
 
+mod isolated;
+pub use isolated::{connect_isolated_audio, connect_isolated_audio_in, isolated_events, isolated_input};
 mod audio;
 pub use audio::{connect_audio_conversation, AudioRealtimeConfig, ConnectedAudioConversation};
 mod normalize;

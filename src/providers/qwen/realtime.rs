@@ -1014,3 +1014,9 @@ fn parse_native_event(
         },
     }
 }
+
+impl QwenRealtimeSession {
+    pub(crate) fn audio_parts(self) -> (crate::realtime::RealtimeControl, crate::realtime::RealtimeEvents) {
+        (self.control.inner, self.events.inner)
+    }
+}

@@ -235,6 +235,33 @@ pub(crate) fn catalog(
         _ => "global",
     }
     .into();
+    let chat_models: &[&str] = match (
+        profile.provider_id.as_str(),
+        profile.base_url.trim_end_matches('/'),
+    ) {
+        ("openai", "https://api.openai.com/v1") => &["gpt-audio", "gpt-audio-1.5"],
+        (
+            "qwen",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1"
+            | "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        ) => &["qwen3.5-omni-plus", "qwen3.5-omni-flash"],
+        ("zhipu", "https://open.bigmodel.cn/api/paas/v4") => &["glm-4-voice"],
+        _ => &[],
+    };
+    if !chat_models.is_empty()
+        && matches!(profile.auth, AuthStrategy::ApiKey | AuthStrategy::Bearer)
+    {
+        c.operations.push(operation(
+            ChatReply,
+            chat_models
+                .iter()
+                .map(|id| model(id, &[Pcm16Le], Some(640044), Some(4096)))
+                .collect(),
+            None,
+            true,
+            "ChatCompletions",
+        ));
+    }
     match profile.provider_id.as_str() {
         "openai" => {
             c.auth = AuthStrategy::Bearer;
@@ -580,10 +607,27 @@ pub(crate) fn catalog(
                 ),
                 (LiveAsr, "QwenClient::asr_realtime"),
                 (IncrementalSynthesis, "QwenClient::tts_realtime"),
-                (NativeRealtime, "QwenClient::realtime"),
             ] {
                 c.operations
                     .push(operation(kind, vec![], None, false, service));
+            }
+            if url.port().is_none() && url.path().trim_end_matches('/') == "/compatible-mode/v1" {
+                let models = [
+                    "qwen3.8-omni-flash-realtime",
+                    "qwen3.5-omni-plus-realtime",
+                    "qwen3.5-omni-flash-realtime",
+                ];
+                c.operations.push(operation(
+                    NativeRealtime,
+                    models
+                        .iter()
+                        .map(|id| model(id, &[Pcm16Le], None, None))
+                        .collect(),
+                    Some(models[0]),
+                    false,
+                    "QwenClient::realtime",
+                ));
+                c.native_realtime_contract = Some(standalone_realtime());
             }
         }
         "zhipu"
@@ -614,13 +658,19 @@ pub(crate) fn catalog(
                     "ZhipuClient::cloud_audio",
                 ));
             }
-            c.operations.push(operation(
-                NativeRealtime,
-                vec![],
-                None,
-                false,
-                "ZhipuClient::realtime",
-            ));
+            if host == "open.bigmodel.cn"
+                && url.port().is_none()
+                && url.path().trim_end_matches('/') == "/api/paas/v4"
+            {
+                c.operations.push(operation(
+                    NativeRealtime,
+                    vec![model("glm-realtime", &[Pcm16Le], None, None)],
+                    Some("glm-realtime"),
+                    false,
+                    "ZhipuClient::realtime",
+                ));
+                c.native_realtime_contract = Some(standalone_realtime());
+            }
         }
         "openrouter"
             if host == "openrouter.ai"
@@ -739,5 +789,19 @@ mod locale_tests {
                 .language_hint_for_locale(Some("en-US")),
             Some("en".into())
         );
+    }
+}
+
+// A separate WebSocket conversation has no authority over an Agent session.
+fn standalone_realtime() -> crate::realtime::RealtimeCapabilities {
+    crate::realtime::RealtimeCapabilities {
+        history_import: false,
+        tools: false,
+        input_transcription: true,
+        output_transcription: true,
+        usage: true,
+        interruption: true,
+        audio_truncation: false,
+        session_resumption: false,
     }
 }

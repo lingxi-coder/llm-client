@@ -28,6 +28,7 @@ pub enum AudioOperation {
     Synthesis,
     IncrementalSynthesis,
     NativeRealtime,
+    ChatReply,
 }
 /// Headerless encodings are distinct from their container representations.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

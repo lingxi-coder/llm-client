@@ -517,7 +517,12 @@ fn encode_message<'a>(
             ContentBlock::Audio { format, data } => {
                 parts.push(WireValue::from(json!({"type":"input_audio"})).with(
                     "input_audio",
-                    WireValue::from(json!({"format": format})).with("data", WireValue::text(data)),
+                    WireValue::from(json!({"format": format})).with("data",
+                        if profile.provider_id.as_str() == "qwen" {
+                            WireValue::from(Value::String(format!("data:audio/wav;base64,{data}")))
+                        } else {
+                            WireValue::text(data)
+                        }),
                 ));
             }
             // Signed reasoning round-trips only on providers that sign it

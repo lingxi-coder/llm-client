@@ -28,10 +28,20 @@ pub(crate) fn has_output(req: &ChatRequest) -> bool {
     req.native_options.iter().any(|v| v.is::<ChatAudioOutput>())
 }
 
+/// Only the metered Chat endpoints, never the same vendor's coding plans or Responses API.
+fn compatible_audio(context: &CodecContext) -> bool {
+    let p = context.profile();
+    matches!((p.provider_id.as_str(), p.base_url.trim_end_matches('/'), context.request_model()),
+        ("zhipu", "https://open.bigmodel.cn/api/paas/v4", "glm-4-voice")
+        | ("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1"
+                | "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+            "qwen3.5-omni-plus" | "qwen3.5-omni-flash"))
+}
+
 pub(crate) fn accepts(context: &CodecContext) -> bool {
     let p = context.profile();
     p.protocol == ProtocolFamily::OpenAiChat
-        && matches!(p.provider_id.as_str(), "openai" | "google")
+        && (matches!(p.provider_id.as_str(), "openai" | "google") || compatible_audio(context))
         && !matches!(
             p.auth,
             crate::protocol::AuthStrategy::ChatGptPlan
@@ -50,7 +60,7 @@ pub(crate) fn validate(req: &ChatRequest, context: &CodecContext) -> Result<(), 
         if configs.len() != 1 {
             return Err(invalid("one Chat audio output configuration is allowed"));
         }
-        if !accepts(context) || context.profile().provider_id.as_str() != "openai" {
+        if !accepts(context) || (context.profile().provider_id.as_str() != "openai" && !compatible_audio(context)) {
             return Err(unsupported(
                 "OpenAI Chat audio output requires an API-key OpenAI Chat profile",
             ));
@@ -60,7 +70,11 @@ pub(crate) fn validate(req: &ChatRequest, context: &CodecContext) -> Result<(), 
         if config.voice.trim().is_empty() || config.voice.chars().any(char::is_control) {
             return Err(invalid("Chat audio requires an explicit nonempty voice"));
         }
-        if context.stream && config.format != ChatAudioFormat::Pcm16 {
+        if compatible_audio(context) {
+            if context.profile().provider_id.as_str() != "qwen" || !context.stream || config.format != ChatAudioFormat::Wav {
+                return Err(unsupported("Qwen Omni audio output requires streaming wav"));
+            }
+        } else if context.stream && config.format != ChatAudioFormat::Pcm16 {
             return Err(unsupported(
                 "streaming OpenAI Chat audio requires pcm16 output",
             ));
@@ -80,6 +94,14 @@ pub(crate) fn validate(req: &ChatRequest, context: &CodecContext) -> Result<(), 
                 ));
             }
             modality(context, true)?;
+            if compatible_audio(context) {
+                if format != "wav" {
+                    return Err(invalid("this audio chat endpoint requires WAV"));
+                }
+                if context.profile().provider_id.as_str() == "zhipu" && !req.tools.is_empty() {
+                    return Err(unsupported("GLM-4-Voice does not support tool-enabled chat"));
+                }
+            }
             if message.role != MessageRole::User {
                 return Err(invalid("Chat audio input belongs to a user message"));
             }
@@ -107,6 +129,10 @@ pub(crate) fn apply(
     body: &mut serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), LlmError> {
     validate(req, context)?;
+    if compatible_audio(context) && context.profile().provider_id.as_str() == "qwen"
+        && req.messages.iter().flat_map(|m| &m.content).any(|b| matches!(b, ContentBlock::Audio { .. })) {
+        body.insert("modalities".into(), serde_json::json!(["text"]));
+    }
     if let Some(config) = req
         .native_options
         .iter()

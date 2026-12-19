@@ -740,3 +740,34 @@ async fn minimax_chat_video_preserves_scopes_and_documented_request_fields() {
         "data:video/mp4;base64,AAECAw=="
     );
 }
+
+#[tokio::test]
+async fn direct_voice_uses_endpoint_specific_chat_shapes() {
+    let c = client_in_region(Region::ChinaMainland);
+    for (profile, model, expected) in [
+        ("glm", "glm-4-voice", "AAECAw=="),
+        ("qwen", "qwen3.5-omni-flash", "data:audio/wav;base64,AAECAw=="),
+        ("qwen", "qwen3.5-omni-plus", "data:audio/wav;base64,AAECAw=="),
+    ] {
+        for audio_only in [true,false] {
+            let mut req=request(model);
+            if audio_only { req.messages[0].content.clear(); }
+            req.messages[0].content.push(ContentBlock::Audio { format:"wav".into(), data:"AAECAw==".into() });
+            let call=c.snapshot().prepare_on(profile,&req,&opts(ProtocolFamily::OpenAiChat),RequestMode::Stream).await.unwrap();
+            let body:Value=serde_json::from_slice(&call.request().body).unwrap();
+            let parts=body["messages"][0]["content"].as_array().unwrap();
+            assert_eq!(parts.len(), if audio_only {1} else {2});
+            assert_eq!(parts.last().unwrap()["input_audio"],json!({"format":"wav","data":expected}));
+            if profile=="qwen" {
+                assert_eq!(body["modalities"],json!(["text"]));
+                req.native_options.push(NativeExtension::from_typed(ChatAudioOutput{voice:"Tina".into(),format:ChatAudioFormat::Wav}).unwrap());
+                let spoken=c.snapshot().prepare_on(profile,&req,&opts(ProtocolFamily::OpenAiChat),RequestMode::Stream).await.unwrap();
+                let voice:Value=serde_json::from_slice(&spoken.request().body).unwrap();
+                assert_eq!(voice["modalities"],json!(["text","audio"]));
+                assert_eq!(voice["audio"],json!({"voice":"Tina","format":"wav"}));
+                assert!(c.snapshot().prepare_on(profile,&req,&opts(ProtocolFamily::OpenAiChat),RequestMode::Complete).await.is_err());
+            }
+            assert!(c.snapshot().audio().capabilities(&audio::AudioRoute::new(profile,"fixture")).unwrap().model(audio::AudioOperation::ChatReply,Some(model)).is_ok());
+        }
+    }
+}
