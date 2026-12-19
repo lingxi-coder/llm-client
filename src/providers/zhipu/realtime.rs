@@ -977,7 +977,12 @@ fn parse_native_event(
 }
 
 impl GlmRealtimeSession {
-    pub(crate) fn audio_parts(self) -> (crate::realtime::RealtimeControl, crate::realtime::RealtimeEvents) {
+    pub(crate) fn audio_parts(
+        self,
+    ) -> (
+        crate::realtime::RealtimeControl,
+        crate::realtime::RealtimeEvents,
+    ) {
         (self.control, self.events.inner)
     }
 }

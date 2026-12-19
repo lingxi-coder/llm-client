@@ -236,7 +236,10 @@ fn check_sources(matrix: &Matrix, profile: &str, ids: &[String], used: &mut BTre
                 url.host_str(),
                 Some("developers.openai.com" | "platform.openai.com")
             ),
-            "gemini" => matches!(url.host_str(), Some("ai.google.dev" | "aistudio.google.com")),
+            "gemini" => matches!(
+                url.host_str(),
+                Some("ai.google.dev" | "aistudio.google.com")
+            ),
             _ => panic!("unexpected profile {profile}"),
         };
         assert!(

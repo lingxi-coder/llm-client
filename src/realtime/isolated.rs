@@ -21,6 +21,7 @@ pub async fn connect_isolated_audio(
 }
 
 /// A per-connection workspace can override the Qwen profile default.
+#[allow(clippy::too_many_arguments)]
 pub async fn connect_isolated_audio_in(
     snapshot: &ClientSnapshot,
     route: &AudioRoute,
@@ -143,7 +144,7 @@ pub fn isolated_input(model: &str, input: RealtimeInput) -> Result<RealtimeInput
                     sample_rate_hz: 16000,
                 })
                 || data.is_empty()
-                || data.len() % 2 != 0
+                || !data.len().is_multiple_of(2)
                 || data.len() > 262144
             {
                 return Err(invalid("invalid GLM audio frame"));
@@ -207,6 +208,11 @@ pub fn isolated_events(
     }
     Ok(events
         .into_iter()
-        .filter(|e| !matches!(e, RealtimeEvent::ProviderEvent { .. }|RealtimeEvent::ToolCancelled{..}))
+        .filter(|e| {
+            !matches!(
+                e,
+                RealtimeEvent::ProviderEvent { .. } | RealtimeEvent::ToolCancelled { .. }
+            )
+        })
         .collect())
 }

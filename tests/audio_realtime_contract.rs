@@ -42,12 +42,17 @@ impl RealtimeTransport for Transport {
         &self,
         request: RealtimeConnectRequest,
     ) -> Result<RealtimeConnection, RealtimeError> {
-        let standalone=request.endpoint.contains("bigmodel.cn")||request.endpoint.contains("maas.aliyuncs.com");
+        let standalone = request.endpoint.contains("bigmodel.cn")
+            || request.endpoint.contains("maas.aliyuncs.com");
         self.requests.lock().unwrap().push(request);
         let inbound = if standalone {
-            stream::iter(["session.created","session.updated"].map(|kind|
-              Ok(RealtimeFrame::text(json!({"type":kind,"session":{}}).to_string()))))
-              .chain(stream::pending()).boxed()
+            stream::iter(["session.created", "session.updated"].map(|kind| {
+                Ok(RealtimeFrame::text(
+                    json!({"type":kind,"session":{}}).to_string(),
+                ))
+            }))
+            .chain(stream::pending())
+            .boxed()
         } else if self.google {
             stream::once(async { Ok(RealtimeFrame::text(r#"{"setupComplete":{}}"#)) })
                 .chain(stream::pending())
@@ -233,39 +238,101 @@ async fn unsupported_routes_models_and_tools_fail_before_connect() {
 #[tokio::test]
 async fn isolated_voice_websockets_never_import_history_or_tools() {
     for (provider, base, target) in [
-        ("qwen","https://dashscope.aliyuncs.com/compatible-mode/v1","ws-fixture.cn-beijing.maas.aliyuncs.com"),
-        ("qwen","https://dashscope-intl.aliyuncs.com/compatible-mode/v1","ws-fixture.ap-southeast-1.maas.aliyuncs.com"),
-        ("zhipu","https://open.bigmodel.cn/api/paas/v4","open.bigmodel.cn"),
+        (
+            "qwen",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "ws-fixture.cn-beijing.maas.aliyuncs.com",
+        ),
+        (
+            "qwen",
+            "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+            "ws-fixture.ap-southeast-1.maas.aliyuncs.com",
+        ),
+        (
+            "zhipu",
+            "https://open.bigmodel.cn/api/paas/v4",
+            "open.bigmodel.cn",
+        ),
     ] {
         let profile:ProviderProfile=serde_json::from_value(json!({"provider_id":provider,"profile_name":"audio-account","base_url":base,"auth":"api_key","protocol":"open_ai_chat","models":[],"extra":{"workspace_id":"ws-fixture"}})).unwrap();
-        let snapshot=LlmClientBuilder::new(&[profile]).unwrap().with_region(Region::International).build().unwrap().snapshot();
-        let transport=Arc::new(Transport::default());
-        let route=AudioRoute::new("audio-account","account");
-        let caps=snapshot.audio().capabilities(&route).unwrap();
+        let snapshot = LlmClientBuilder::new(&[profile])
+            .unwrap()
+            .with_region(Region::International)
+            .build()
+            .unwrap()
+            .snapshot();
+        let transport = Arc::new(Transport::default());
+        let route = AudioRoute::new("audio-account", "account");
+        let caps = snapshot.audio().capabilities(&route).unwrap();
         assert!(!caps.agent_conversation);
         assert!(!caps.native_realtime_contract.unwrap().history_import);
-        let connect=|config| connect_isolated_audio(&snapshot,&route,config,Secret::new("fixture".into()),transport.clone(),RealtimeLimits::default());
-        assert!(connect(AudioRealtimeConfig{instructions:Some("do not forward".into()),..Default::default()}).await.is_err());
-        assert!(connect(AudioRealtimeConfig{model:Some("other".into()),..Default::default()}).await.is_err());
+        let connect = |config| {
+            connect_isolated_audio(
+                &snapshot,
+                &route,
+                config,
+                Secret::new("fixture".into()),
+                transport.clone(),
+                RealtimeLimits::default(),
+            )
+        };
+        assert!(connect(AudioRealtimeConfig {
+            instructions: Some("do not forward".into()),
+            ..Default::default()
+        })
+        .await
+        .is_err());
+        assert!(connect(AudioRealtimeConfig {
+            model: Some("other".into()),
+            ..Default::default()
+        })
+        .await
+        .is_err());
         assert!(transport.requests.lock().unwrap().is_empty());
-        let connected=connect(AudioRealtimeConfig::default()).await.unwrap();
-        assert!(transport.requests.lock().unwrap()[0].endpoint.starts_with(&format!("wss://{target}/")));
-        let setup=frames(&transport);
-        assert_eq!(setup.len(),1);
-        assert_eq!(setup[0]["type"],"session.update");
+        let connected = connect(AudioRealtimeConfig::default()).await.unwrap();
+        assert!(transport.requests.lock().unwrap()[0]
+            .endpoint
+            .starts_with(&format!("wss://{target}/")));
+        let setup = frames(&transport);
+        assert_eq!(setup.len(), 1);
+        assert_eq!(setup[0]["type"], "session.update");
         assert!(setup[0]["session"].get("tools").is_none());
         assert!(setup[0]["session"].get("instructions").is_none());
-        let input=isolated_input(&connected.model,RealtimeInput::Audio{format:connected.input_format.clone(),data:bytes::Bytes::from_static(&[7,0])}).unwrap();
-        let RealtimeInput::Audio{data,..}=input else{panic!()};
-        if provider=="zhipu" {
-            assert_eq!(&data[..4],b"RIFF");
-            assert_eq!(&data[44..],&[7,0]);
+        let input = isolated_input(
+            &connected.model,
+            RealtimeInput::Audio {
+                format: connected.input_format.clone(),
+                data: bytes::Bytes::from_static(&[7, 0]),
+            },
+        )
+        .unwrap();
+        let RealtimeInput::Audio { data, .. } = input else {
+            panic!()
+        };
+        if provider == "zhipu" {
+            assert_eq!(&data[..4], b"RIFF");
+            assert_eq!(&data[44..], &[7, 0]);
         } else {
-            assert_eq!(data.len(),2);
-            let frames=isolated_events(&connected.model,RealtimeEvent::ProviderEvent{name:"response.audio.delta".into(),native:json!({"type":"response.audio.delta","delta":"BwA="})}).unwrap();
+            assert_eq!(data.len(), 2);
+            let frames = isolated_events(
+                &connected.model,
+                RealtimeEvent::ProviderEvent {
+                    name: "response.audio.delta".into(),
+                    native: json!({"type":"response.audio.delta","delta":"BwA="}),
+                },
+            )
+            .unwrap();
             assert!(matches!(&frames[..],[RealtimeEvent::AudioDelta{data,..}] if data.len()==2));
         }
-        assert!(isolated_input(&connected.model,RealtimeInput::Text("hidden".into())).is_err());
-        assert!(isolated_events(&connected.model,RealtimeEvent::ToolCall{call_id:"bad".into(),name:"write".into(),arguments:json!({})}).is_err());
+        assert!(isolated_input(&connected.model, RealtimeInput::Text("hidden".into())).is_err());
+        assert!(isolated_events(
+            &connected.model,
+            RealtimeEvent::ToolCall {
+                call_id: "bad".into(),
+                name: "write".into(),
+                arguments: json!({})
+            }
+        )
+        .is_err());
     }
 }

@@ -738,6 +738,20 @@ pub(crate) fn catalog(
     Ok(c)
 }
 
+// A separate WebSocket conversation has no authority over an Agent session.
+fn standalone_realtime() -> crate::realtime::RealtimeCapabilities {
+    crate::realtime::RealtimeCapabilities {
+        history_import: false,
+        tools: false,
+        input_transcription: true,
+        output_transcription: true,
+        usage: true,
+        interruption: true,
+        audio_truncation: false,
+        session_resumption: false,
+    }
+}
+
 #[cfg(test)]
 mod locale_tests {
     use super::*;
@@ -789,19 +803,5 @@ mod locale_tests {
                 .language_hint_for_locale(Some("en-US")),
             Some("en".into())
         );
-    }
-}
-
-// A separate WebSocket conversation has no authority over an Agent session.
-fn standalone_realtime() -> crate::realtime::RealtimeCapabilities {
-    crate::realtime::RealtimeCapabilities {
-        history_import: false,
-        tools: false,
-        input_transcription: true,
-        output_transcription: true,
-        usage: true,
-        interruption: true,
-        audio_truncation: false,
-        session_resumption: false,
     }
 }
