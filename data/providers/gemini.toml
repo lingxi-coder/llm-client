@@ -1320,6 +1320,39 @@ budget = { support = "unsupported", dynamic = "unsupported" }
 effort = { support = "supported", levels = ["low", "medium", "high", "xhigh"] }
 
 [[model]]
+id = "gemini-4-neon"
+name = "Gemini Neon"
+description = "Fast reasoning for software engineering and scientific work."
+release_date = "2026-11-18"
+context_window = 1048576
+context = { sharedWindow = true }
+max_output = 65536
+input_modalities = ["text", "image", "video", "audio", "pdf"]
+output_modalities = ["text"]
+tool_call = true
+reasoning = true
+structured_output = true
+temperature = true
+attachment = true
+family = "gemini-4"
+open_weights = false
+
+[model.pricing]
+input_per_million = 3
+cache_read_per_million = 0.15
+output_per_million = 15
+source = "https://aistudio.google.com/docs/pricing#gemini-4-neon"
+verified_at = "2026-12-19"
+
+[model.features]
+thinking = "supported"
+fast = "unknown"
+sources = ["https://aistudio.google.com/docs/models/gemini-4-neon"]
+modes = ["enabled", "adaptive"]
+budget = { support = "unsupported", dynamic = "unsupported" }
+effort = { support = "supported", levels = ["low", "medium", "high", "xhigh"] }
+
+[[model]]
 id = "gemini-embedding-001"
 name = "Gemini Embedding 001"
 description = "Embedding model for semantic search, retrieval, clustering, and ranking pipelines"
@@ -1448,6 +1481,39 @@ source = "models.dev"
 thinking = "supported"
 fast = "unknown"
 sources = ["https://ai.google.dev/gemini-api/docs/generate-content/thinking"]
+
+[[model]]
+id = "gemini-helium"
+name = "Gemini Helium"
+description = "Efficient multimodal reasoning for high-volume tasks and parallel agents."
+release_date = "2026-12-18"
+context_window = 1048576
+context = { sharedWindow = true }
+max_output = 65536
+input_modalities = ["text", "image", "video", "audio", "pdf"]
+output_modalities = ["text"]
+tool_call = true
+reasoning = true
+structured_output = true
+temperature = true
+attachment = true
+family = "gemini-4"
+open_weights = false
+
+[model.pricing]
+input_per_million = 1.5
+cache_read_per_million = 0.075
+output_per_million = 7.5
+source = "https://aistudio.google.com/docs/pricing#gemini-helium"
+verified_at = "2026-12-19"
+
+[model.features]
+thinking = "supported"
+fast = "unknown"
+sources = ["https://ai.google.dev/gemini-api/docs/changelog#12-18-2026"]
+modes = ["enabled", "adaptive"]
+budget = { support = "unsupported", dynamic = "unsupported" }
+effort = { support = "supported", levels = ["minimal", "low", "medium", "high", "xhigh"] }
 
 [[model]]
 id = "gemini-omni-flash-preview"

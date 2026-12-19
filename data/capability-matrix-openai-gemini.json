@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "status": "documentation_evidence_matrix_not_runtime_configuration",
-  "evidence_date": "2026-11-18",
+  "evidence_date": "2026-12-19",
   "live_validation": "not_run",
   "scope": {
     "catalog_profiles": ["openai","gemini"],
@@ -452,7 +452,10 @@
   "sources": {
     "google.model.gemini-4-argon": {"url": "https://aistudio.google.com/docs/models/gemini-4-argon", "evidence_date": "2026-11-18", "section": "Model availability and specifications"},
     "google.model.gemini-4-carbon": {"url": "https://aistudio.google.com/docs/models/gemini-4-carbon", "evidence_date": "2026-11-18", "section": "Model availability and specifications"},
+    "google.model.gemini-4-neon": {"url": "https://aistudio.google.com/docs/models/gemini-4-neon", "evidence_date": "2026-12-19", "section": "Model availability and specifications"},
+    "google.model.gemini-helium": {"url": "https://ai.google.dev/gemini-api/docs/changelog#12-18-2026", "evidence_date": "2026-12-19", "section": "Model availability and specifications"},
     "google.model.gemini-4-hydrogen": {"url": "https://aistudio.google.com/docs/models/gemini-4-hydrogen", "evidence_date": "2026-11-18", "section": "Model availability and specifications"},
+    "openai.model.gpt-6.3-astra": {"url": "https://developers.openai.com/api/docs/models/gpt-6.3-astra", "evidence_date": "2026-12-19", "section": "Model availability and specifications"},
     "openai.model.gpt-6.2-astra": {"url": "https://developers.openai.com/api/docs/models/gpt-6.2-astra", "evidence_date": "2026-11-18", "section": "Model availability and specifications"},
     "openai.model.gpt-6.2-sol": {"url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol", "evidence_date": "2026-11-18", "section": "Model availability and specifications"},
     "google.voices": {"url": "https://ai.google.dev/api/voices", "evidence_date": "2026-09-27", "section": "Beta Voices API: create, list, get and delete; explicit store and voice ID/key forms."},
@@ -938,6 +941,168 @@
       "catalog_path": "data/providers/openai.toml",
       "operation_ids": ["responses.create","responses.json_schema","prompt_cache.implicit","responses.cache_breakpoints","responses.cache_ttl_30m","responses.cache_retention_24h","responses.web_search","responses.code_interpreter","responses.remote_mcp","responses.tool_search","responses.hosted_shell","responses.computer_use","responses.file_search","embeddings.create","batch.submit","responses.background","audio.input","audio.output","audio.transcriptions","audio.speech","realtime.connect"],
       "models": [
+        {
+          "model_id": "gpt-6.3-astra",
+          "evidence_date": "2026-12-19",
+          "live_validation": "not_run",
+          "account_region_validation": "unknown",
+          "availability": {
+            "state": "documented",
+            "source_ids": [
+              "openai.model.gpt-6.3-astra"
+            ],
+            "note": "Listed in official documentation. Account entitlement has not been tested."
+          },
+          "cells": {
+            "responses.create": {
+              "status": "supported",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "explicit_support"
+            },
+            "responses.json_schema": {
+              "status": "supported",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "explicit_support"
+            },
+            "prompt_cache.implicit": {
+              "status": "supported",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "explicit_support"
+            },
+            "responses.cache_breakpoints": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            },
+            "responses.cache_ttl_30m": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            },
+            "responses.cache_retention_24h": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            },
+            "responses.web_search": {
+              "status": "supported",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "explicit_support"
+            },
+            "responses.code_interpreter": {
+              "status": "supported",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "explicit_support"
+            },
+            "responses.remote_mcp": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            },
+            "responses.tool_search": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            },
+            "responses.hosted_shell": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            },
+            "responses.computer_use": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            },
+            "responses.file_search": {
+              "status": "supported",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "explicit_support"
+            },
+            "embeddings.create": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            },
+            "batch.submit": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            },
+            "responses.background": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            },
+            "audio.input": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            },
+            "audio.output": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            },
+            "audio.transcriptions": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            },
+            "audio.speech": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            },
+            "realtime.connect": {
+              "status": "unknown",
+              "source_ids": [
+                "openai.model.gpt-6.3-astra"
+              ],
+              "basis": "not_established"
+            }
+          }
+        },
         {
           "model_id": "gpt-6.2-astra",
           "evidence_date": "2026-11-18",
@@ -3038,6 +3203,330 @@
       "catalog_path": "data/providers/gemini.toml",
       "operation_ids": ["generate_content.json_schema","prompt_cache.implicit","generate_content.cached_content","generate_content.web_search","generate_content.code_execution","generate_content.file_search","generate_content.url_context","generate_content.maps_grounding","generate_content.computer_use","embeddings.create","gemini.batch.generate_content.submit","gemini.batch.embed_content.submit","audio.input","audio.output","audio.speech","realtime.connect","interactions.create","interactions.background","interactions.remote_mcp","interactions.explicit_cache","interactions.batch"],
       "models": [
+        {
+          "model_id": "gemini-4-neon",
+          "evidence_date": "2026-12-19",
+          "live_validation": "not_run",
+          "account_region_validation": "unknown",
+          "availability": {
+            "state": "documented",
+            "source_ids": [
+              "google.model.gemini-4-neon"
+            ],
+            "note": "Listed in official documentation. Account entitlement has not been tested."
+          },
+          "cells": {
+            "generate_content.json_schema": {
+              "status": "supported",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "explicit_support"
+            },
+            "prompt_cache.implicit": {
+              "status": "supported",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "explicit_support"
+            },
+            "generate_content.cached_content": {
+              "status": "unsupported",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "explicit_limitation"
+            },
+            "generate_content.web_search": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "generate_content.code_execution": {
+              "status": "supported",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "explicit_support"
+            },
+            "generate_content.file_search": {
+              "status": "supported",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "explicit_support"
+            },
+            "generate_content.url_context": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "generate_content.maps_grounding": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "generate_content.computer_use": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "embeddings.create": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "gemini.batch.generate_content.submit": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "gemini.batch.embed_content.submit": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "audio.input": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "audio.output": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "audio.speech": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "realtime.connect": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "interactions.create": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "interactions.background": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "interactions.remote_mcp": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "interactions.explicit_cache": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            },
+            "interactions.batch": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-4-neon"
+              ],
+              "basis": "not_established"
+            }
+          }
+        },
+        {
+          "model_id": "gemini-helium",
+          "evidence_date": "2026-12-19",
+          "live_validation": "not_run",
+          "account_region_validation": "unknown",
+          "availability": {
+            "state": "documented",
+            "source_ids": [
+              "google.model.gemini-helium"
+            ],
+            "note": "Listed in official documentation. Account entitlement has not been tested."
+          },
+          "cells": {
+            "generate_content.json_schema": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "prompt_cache.implicit": {
+              "status": "supported",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "explicit_support"
+            },
+            "generate_content.cached_content": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "generate_content.web_search": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "generate_content.code_execution": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "generate_content.file_search": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "generate_content.url_context": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "generate_content.maps_grounding": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "generate_content.computer_use": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "embeddings.create": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "gemini.batch.generate_content.submit": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "gemini.batch.embed_content.submit": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "audio.input": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "audio.output": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "audio.speech": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "realtime.connect": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "interactions.create": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "interactions.background": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "interactions.remote_mcp": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "interactions.explicit_cache": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            },
+            "interactions.batch": {
+              "status": "unknown",
+              "source_ids": [
+                "google.model.gemini-helium"
+              ],
+              "basis": "not_established"
+            }
+          }
+        },
         {
           "model_id": "gemini-4-hydrogen",
           "evidence_date": "2026-11-18",

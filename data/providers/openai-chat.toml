@@ -1640,6 +1640,78 @@ source = "https://developers.openai.com/api/docs/models/gpt-6.2-sol"
 verified_at = "2026-11-18"
 
 [[model]]
+id = "gpt-6.3-astra"
+name = "GPT-6.3 Astra"
+description = "Reasoning, coding, visual design and research with the Responses API."
+release_date = "2026-12-11"
+context_window = 1050000
+context = { sharedWindow = true }
+max_output = 128000
+input_modalities = ["text", "image"]
+output_modalities = ["text"]
+tool_call = false
+reasoning = true
+structured_output = true
+temperature = false
+attachment = true
+family = "gpt-astra"
+knowledge_cutoff = "2026-05-18"
+max_input = 922000
+open_weights = false
+
+[model.pricing]
+input_per_million = 8
+cache_read_per_million = 0.4
+cache_write_per_million = 10
+output_per_million = 40
+source = "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+verified_at = "2026-12-19"
+
+[model.pricing.batch]
+input_per_million = 4
+cache_read_per_million = 0.2
+cache_write_per_million = 5
+output_per_million = 20
+
+[model.features]
+thinking = "supported"
+fast = "unknown"
+sources = ["https://developers.openai.com/api/docs/models/gpt-6.3-astra"]
+budget = { support = "unsupported", dynamic = "unsupported" }
+effort = { support = "supported", levels = ["low", "medium", "high", "xhigh", "max"] }
+modes = ["enabled"]
+
+[[model.pricing.rules]]
+service_tier = "standard"
+max_input_tokens = 272000
+rates = { input_per_million = 8, cache_read_per_million = 0.4, cache_write_per_million = 10, output_per_million = 40 }
+source = "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+verified_at = "2026-12-19"
+
+[[model.pricing.rules]]
+service_tier = "standard"
+min_input_tokens = 272001
+rates = { input_per_million = 16, cache_read_per_million = 0.8, cache_write_per_million = 20, output_per_million = 60 }
+source = "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+verified_at = "2026-12-19"
+
+[[model.pricing.rules]]
+service_tier = "standard"
+submission = "batch"
+max_input_tokens = 272000
+rates = { input_per_million = 4, cache_read_per_million = 0.2, cache_write_per_million = 5, output_per_million = 20 }
+source = "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+verified_at = "2026-12-19"
+
+[[model.pricing.rules]]
+service_tier = "standard"
+submission = "batch"
+min_input_tokens = 272001
+rates = { input_per_million = 8, cache_read_per_million = 0.4, cache_write_per_million = 10, output_per_million = 30 }
+source = "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+verified_at = "2026-12-19"
+
+[[model]]
 id = "gpt-audio-1.5"
 name = "GPT Audio 1.5"
 context_window = 128000
