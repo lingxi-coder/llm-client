@@ -128,6 +128,26 @@
      /// Enable HTTP basic authentication.
      ///
      /// ```rust
+--- a/lingxi-reqwest/src/connect.rs
++++ b/lingxi-reqwest/src/connect.rs
+@@ -793,7 +793,7 @@
+ 
+         let proxy_dst = proxy.uri().clone();
+         #[cfg(feature = "__tls")]
+-        let auth = proxy.basic_auth().cloned();
++        let auth = proxy.basic_auth();
+ 
+         #[cfg(feature = "__tls")]
+         let misc = proxy.custom_headers().clone();
+@@ -1286,7 +1286,7 @@
+ 
+ pub(crate) mod sealed {
+     use super::*;
+-    #[derive(Debug)]
++    #[derive(Clone, Debug)]
+     pub struct Unnameable(pub(super) Uri);
+ 
+     pin_project! {
 --- a/lingxi-reqwest/src/lib.rs
 +++ b/lingxi-reqwest/src/lib.rs
 @@ -274,6 +274,10 @@

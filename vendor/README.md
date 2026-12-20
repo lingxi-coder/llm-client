@@ -7,7 +7,7 @@ configuration is required.
 
 | Package | Upstream baseline | Local responsibility |
 | --- | --- | --- |
-| `lingxi-reqwest` | reqwest 0.12.28 | Forward the typed layout; select existing decompression middleware per request |
+| `lingxi-reqwest` | reqwest 0.12.28 | Forward the typed layout; select existing decompression middleware per request; allow connector layers to clone the opaque destination |
 | `lingxi-hyper` | hyper 1.9.0 | Validate and emit ordered HTTP/1 field occurrences from the live HeaderMap |
 | `lingxi-hyper-util` | hyper-util 0.1.20 | Manifest dependency aliases only |
 | `lingxi-hyper-rustls` | hyper-rustls 0.27.5 | Manifest dependency aliases only |
@@ -44,6 +44,10 @@ would also require closing `hyper-tls` onto the renamed Hyper types. Do not enab
 those features or claim vendor-wide `--all-features` support. Likewise the layout
 is specifically HTTP/1; no mixed-case header promise is made for HTTP/2 or browser
 Fetch. SDK features do not enable either alternate HTTP protocol on this backend.
+
+The sealed connector destination derives `Clone` so a host layer can open a
+second connection to the same destination before handing a socket to Hyper.
+The opaque value contains a URI only. It cannot clone an HTTP request or body.
 
 ## Wire and ownership rules
 

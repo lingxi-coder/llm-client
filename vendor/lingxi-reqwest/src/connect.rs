@@ -1286,7 +1286,7 @@ type BoxConn = Box<dyn AsyncConnWithInfo>;
 
 pub(crate) mod sealed {
     use super::*;
-    #[derive(Debug)]
+    #[derive(Clone, Debug)]
     pub struct Unnameable(pub(super) Uri);
 
     pin_project! {
