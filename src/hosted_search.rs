@@ -121,11 +121,9 @@ pub fn parse_response_content(content: &[JsonPayload]) -> Vec<SearchResultEntry>
         in_text: &mut bool,
     ) {
         match block.string_at("/type").as_deref() {
-            Some("server_tool_use") => {
-                if *in_text {
-                    flush_text(out, text_acc);
-                    *in_text = false;
-                }
+            Some("server_tool_use") if *in_text => {
+                flush_text(out, text_acc);
+                *in_text = false;
             }
             Some("web_search_tool_result") => {
                 // Text blocks are buffered so adjacent blocks can be joined,

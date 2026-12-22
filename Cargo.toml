@@ -2,7 +2,7 @@
 name = "lingxi-llm-client"
 version = "0.3.0"
 edition = "2021"
-rust-version = "1.94"
+rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 description = "Provider-neutral LLM client with wire codecs, provider profiles, route resolution and failover."
 repository = "https://github.com/lingxi-coder/llm-client"

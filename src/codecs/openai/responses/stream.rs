@@ -309,23 +309,24 @@ impl EventDecoder for ResponsesStreamDecoder {
 
         self.inference.observe(&root, &mut out);
         match root.get("type").and_then(Value::as_str) {
-            Some("response.output_text.annotation.added") => {
-                if root_payload.string_at("/annotation/type").as_deref() == Some("url_citation") {
-                    if let Some(annotation) = root_payload
-                        .raw_source_at("/annotation")
-                        .and_then(|source| JsonPayload::parse(&source).ok())
-                    {
-                        self.search.emit(
-                            web_search_decode::responses_annotation(
-                                index(&root),
-                                root.get("content_index")
-                                    .and_then(Value::as_u64)
-                                    .unwrap_or(0) as usize,
-                                &annotation,
-                            ),
-                            &mut out,
-                        );
-                    }
+            Some("response.output_text.annotation.added")
+                if root_payload.string_at("/annotation/type").as_deref()
+                    == Some("url_citation") =>
+            {
+                if let Some(annotation) = root_payload
+                    .raw_source_at("/annotation")
+                    .and_then(|source| JsonPayload::parse(&source).ok())
+                {
+                    self.search.emit(
+                        web_search_decode::responses_annotation(
+                            index(&root),
+                            root.get("content_index")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0) as usize,
+                            &annotation,
+                        ),
+                        &mut out,
+                    );
                 }
             }
             Some("response.output_item.done") => {
@@ -429,24 +430,22 @@ impl EventDecoder for ResponsesStreamDecoder {
                     self.search.emit(search, &mut out);
                 }
             }
-            Some("response.created") => {
-                if !self.started {
-                    self.started = true;
-                    self.created_response_id = root
-                        .pointer("/response/id")
+            Some("response.created") if !self.started => {
+                self.started = true;
+                self.created_response_id = root
+                    .pointer("/response/id")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .map(ResponseId::new);
+                out.push(StreamEvent::Start {
+                    model: root
+                        .get("response")
+                        .and_then(|r| r.get("model"))
                         .and_then(Value::as_str)
-                        .filter(|id| !id.is_empty())
-                        .map(ResponseId::new);
-                    out.push(StreamEvent::Start {
-                        model: root
-                            .get("response")
-                            .and_then(|r| r.get("model"))
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                        response_id: self.created_response_id.clone(),
-                    });
-                }
+                        .unwrap_or_default()
+                        .to_owned(),
+                    response_id: self.created_response_id.clone(),
+                });
             }
             Some("response.output_item.added") => {
                 let item = root.get("item").unwrap_or(&Value::Null);

@@ -1318,20 +1318,18 @@ fn validate_updated(
             QwenAsrRealtimeTurnDetection::ServerVad {
                 threshold,
                 silence_duration_ms,
-            } => {
-                if turn.get("type").and_then(Value::as_str) != Some("server_vad")
-                    || turn
-                        .get("threshold")
-                        .is_some_and(|v| v.as_f64() != Some(threshold))
-                    || turn
-                        .get("silence_duration_ms")
-                        .is_some_and(|v| v.as_u64() != Some(silence_duration_ms as u64))
-                {
-                    return Err(protocol(
-                        "session.updated VAD configuration differs from request",
-                        Some(native.clone()),
-                    ));
-                }
+            } if turn.get("type").and_then(Value::as_str) != Some("server_vad")
+                || turn
+                    .get("threshold")
+                    .is_some_and(|v| v.as_f64() != Some(threshold))
+                || turn
+                    .get("silence_duration_ms")
+                    .is_some_and(|v| v.as_u64() != Some(silence_duration_ms as u64)) =>
+            {
+                return Err(protocol(
+                    "session.updated VAD configuration differs from request",
+                    Some(native.clone()),
+                ));
             }
             _ => {}
         }

@@ -278,25 +278,25 @@ impl RealtimeCodec for Continuous {
             }
             "output.transcript.delta"
             | "session.input_transcript.delta"
-            | "session.output_transcript.delta" => {
-                if v["transcription_type"] != "interim" {
-                    let id = v["transcript_id"].as_str().map(str::to_string);
-                    let direction = self
-                        .transcripts
-                        .lock()
-                        .map_err(|_| invalid("transcript state unavailable"))?
-                        .get(id.as_deref().unwrap_or(""))
-                        .copied()
-                        .unwrap_or_else(direction);
-                    events.push(RealtimeEvent::Transcript {
-                        direction,
-                        update: RealtimeTranscriptUpdate::Delta,
-                        text: text(if self.google { "text" } else { "delta" }),
-                        item_id: id,
-                        turn_id: None,
-                        final_chunk: false,
-                    });
-                }
+            | "session.output_transcript.delta"
+                if v["transcription_type"] != "interim" =>
+            {
+                let id = v["transcript_id"].as_str().map(str::to_string);
+                let direction = self
+                    .transcripts
+                    .lock()
+                    .map_err(|_| invalid("transcript state unavailable"))?
+                    .get(id.as_deref().unwrap_or(""))
+                    .copied()
+                    .unwrap_or_else(direction);
+                events.push(RealtimeEvent::Transcript {
+                    direction,
+                    update: RealtimeTranscriptUpdate::Delta,
+                    text: text(if self.google { "text" } else { "delta" }),
+                    item_id: id,
+                    turn_id: None,
+                    final_chunk: false,
+                });
             }
             "interaction.status_update"
             | "session.usage.updated"

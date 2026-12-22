@@ -201,25 +201,21 @@ impl EventDecoder for AnthropicStreamDecoder {
         }
         match scanner.string_at("/type") {
             Some("content_block_start") => match scanner.string_at("/content_block/type") {
-                Some("web_search_tool_result") => {
-                    if scanner.raw_source_at("/content_block/content").is_some() {
-                        opaque_paths.push("/content_block/content".to_owned());
-                    }
+                Some("web_search_tool_result")
+                    if scanner.raw_source_at("/content_block/content").is_some() =>
+                {
+                    opaque_paths.push("/content_block/content".to_owned());
                 }
-                Some("server_tool_use" | "mcp_tool_use") => {
-                    if scanner.raw_source_at("/content_block/input").is_some() {
-                        opaque_paths.push("/content_block/input".to_owned());
-                    }
+                Some("server_tool_use" | "mcp_tool_use")
+                    if scanner.raw_source_at("/content_block/input").is_some() =>
+                {
+                    opaque_paths.push("/content_block/input".to_owned());
                 }
-                Some("text") => {
-                    if scanner.raw_source_at("/content_block/citations").is_some() {
-                        opaque_paths.push("/content_block/citations".to_owned());
-                    }
+                Some("text") if scanner.raw_source_at("/content_block/citations").is_some() => {
+                    opaque_paths.push("/content_block/citations".to_owned());
                 }
-                Some("tool_use") => {
-                    if scanner.raw_source_at("/content_block/caller").is_some() {
-                        opaque_paths.push("/content_block/caller".to_owned());
-                    }
+                Some("tool_use") if scanner.raw_source_at("/content_block/caller").is_some() => {
+                    opaque_paths.push("/content_block/caller".to_owned());
                 }
                 _ => {}
             },

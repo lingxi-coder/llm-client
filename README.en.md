@@ -113,7 +113,7 @@ Provider icons above come from official sites, with local copies and attribution
 
 ## Getting Started
 
-You need Rust 1.94.0 or later and an API key with access to the target model. This walkthrough sends a first request using the built-in `openai` connection.
+You need Rust 1.95.0 or later and an API key with access to the target model. This walkthrough sends a first request using the built-in `openai` connection.
 
 Three concepts help orient you: a **provider** is a model service, a **profile** describes a connection (protocol, endpoint, models, and related settings), and a **client** sends requests through profiles. Your application supplies credentials and conversation messages; the client handles protocol conversion, network requests, and response parsing.
 
