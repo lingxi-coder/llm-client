@@ -87,9 +87,9 @@ pub(super) async fn connect(
             let event: Value =
                 serde_json::from_slice(bytes).map_err(|_| invalid("invalid Gemini handshake"))?;
             if event["event_type"] != "interaction.created"
-                || event["model"].as_str().is_some_and(|m| m != model)
-                || event["interaction"]["model"]
-                    .as_str()
+                || event.get("model").is_some_and(|m| m != model)
+                || event["interaction"]
+                    .get("model")
                     .is_some_and(|m| m != model)
             {
                 return Err(invalid(
@@ -298,7 +298,10 @@ impl RealtimeCodec for Continuous {
                     });
                 }
             }
-            "interaction.status_update" | "session.usage.updated" => {
+            "interaction.status_update"
+            | "session.usage.updated"
+            | "interaction.completed"
+            | "session.closed" => {
                 if matches!(v["status"].as_str(), Some("failed" | "cancelled")) {
                     return Err(invalid("voice interaction failed"));
                 }
@@ -306,12 +309,6 @@ impl RealtimeCodec for Continuous {
                     events.push(RealtimeEvent::TurnCompleted {
                         turn_id: None,
                         status: None,
-                    })
-                }
-                if v["status"] == "completed" {
-                    events.push(RealtimeEvent::Closed {
-                        code: 1000,
-                        reason: String::new(),
                     })
                 }
                 if let Some(usage) = v.get("usage").filter(|u| u.is_object()) {
@@ -323,14 +320,20 @@ impl RealtimeCodec for Continuous {
                         native: usage.clone(),
                     })
                 }
+                // Consumers stop polling at Closed. A terminal frame may also
+                // contain the final usage for this voice session.
+                if matches!(name, "session.closed" | "interaction.completed")
+                    || v["status"] == "completed"
+                {
+                    events.push(RealtimeEvent::Closed {
+                        code: 1000,
+                        reason: String::new(),
+                    });
+                }
             }
             "output.interrupted" | "session.output_audio.interrupted" => {
                 events.push(RealtimeEvent::Interrupted)
             }
-            "session.closed" | "interaction.completed" => events.push(RealtimeEvent::Closed {
-                code: 1000,
-                reason: String::new(),
-            }),
             "error"
             | "session.error"
             | "interaction.error"

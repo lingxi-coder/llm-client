@@ -283,8 +283,12 @@ pub(crate) fn catalog(
     match profile.provider_id.as_str() {
         "openai" => {
             c.auth = AuthStrategy::Bearer;
-            if host == "api.openai.com"
-                && matches!(profile.auth, AuthStrategy::ApiKey | AuthStrategy::Bearer)
+            // Live uses a fixed first-party socket. A custom path, port or
+            // scheme is a different destination, even if the hostname matches.
+            if matches!(
+                profile.base_url.trim_end_matches('/'),
+                "https://api.openai.com" | "https://api.openai.com/v1"
+            ) && matches!(profile.auth, AuthStrategy::ApiKey | AuthStrategy::Bearer)
             {
                 c.operations.push(operation(
                     NativeRealtime,
@@ -527,6 +531,13 @@ pub(crate) fn catalog(
                 true,
                 "GoogleClient::speech",
             ));
+            if !matches!(
+                profile.base_url.trim_end_matches('/'),
+                "https://generativelanguage.googleapis.com"
+                    | "https://generativelanguage.googleapis.com/v1beta"
+            ) {
+                return Ok(c);
+            }
             c.operations.push(operation(
                 NativeRealtime,
                 vec![voices(

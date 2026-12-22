@@ -761,3 +761,94 @@ async fn codex_voice_is_one_shot_webrtc_and_workspace_bound() {
         }
     }
 }
+
+#[tokio::test]
+async fn fixed_voice_endpoints_do_not_override_a_custom_service_base() {
+    for (provider, base, model) in [
+        ("openai", "https://api.openai.com:9443/v1", "gpt-live-1.2"),
+        ("openai", "https://api.openai.com/custom", "gpt-live-1"),
+        (
+            "google",
+            "https://generativelanguage.googleapis.com/custom",
+            "gemini-live-duplex-1",
+        ),
+        (
+            "google",
+            "https://generativelanguage.googleapis.com:9443/v1beta",
+            "gemini-live-duplex-1",
+        ),
+        ("xai", "https://api.x.ai:9443/v1", "grok-voice-latest"),
+    ] {
+        let transport = Arc::new(StreamFixture::default());
+        let result = connect_isolated_audio(
+            &snapshot(provider, base),
+            &AudioRoute::new("audio-account", "account"),
+            AudioRealtimeConfig {
+                model: Some(model.into()),
+                ..Default::default()
+            },
+            Secret::new("only-for-this-base".into()),
+            transport.clone(),
+            RealtimeLimits::default(),
+        )
+        .await;
+        assert!(result.is_err(), "{base}");
+        assert!(transport.io.requests.lock().unwrap().is_empty(), "{base}");
+    }
+}
+
+#[tokio::test]
+async fn terminal_usage_precedes_close_for_continuous_voice() {
+    for (provider, base, model, welcome, terminal) in [
+        (
+            "google",
+            "https://generativelanguage.googleapis.com/v1beta",
+            "gemini-live-duplex-1",
+            json!({"event_type":"interaction.created"}),
+            json!({"event_type":"interaction.status_update","status":"completed","usage":{"total_tokens":17}}),
+        ),
+        (
+            "openai",
+            "https://api.openai.com/v1",
+            "gpt-live-1.2",
+            json!({"type":"session.started","session":{"model":"gpt-live-1.2"}}),
+            json!({"type":"session.closed","usage":{"total_tokens":17}}),
+        ),
+    ] {
+        let fixture = Arc::new(StreamFixture {
+            replies: vec![welcome, terminal],
+            ..Default::default()
+        });
+        let mut c = connect_isolated_audio(
+            &snapshot(provider, base),
+            &AudioRoute::new("audio-account", "account"),
+            AudioRealtimeConfig {
+                model: Some(model.into()),
+                ..Default::default()
+            },
+            Secret::new("test".into()),
+            fixture,
+            RealtimeLimits::default(),
+        )
+        .await
+        .unwrap();
+        let driver = tokio::spawn(c.driver.run());
+        assert_eq!(c.events.next().await, Some(RealtimeEvent::SessionReady));
+        assert!(matches!(
+            c.events.next().await,
+            Some(RealtimeEvent::Usage {
+                total_tokens: Some(17),
+                ..
+            })
+        ));
+        assert!(matches!(
+            c.events.next().await,
+            Some(RealtimeEvent::Closed { .. })
+        ));
+        c.control
+            .close(RealtimeClose::normal("test"))
+            .await
+            .unwrap();
+        driver.await.unwrap().unwrap();
+    }
+}

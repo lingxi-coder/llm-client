@@ -107,7 +107,9 @@ async fn await_session(
 ) -> Result<RealtimeFrame, RealtimeError> {
     // RTP and SCTP arrive independently. Silence can precede session.started.
     // Never admit the microphone on an SDP answer or media packet alone.
-    loop {
+    // Bound even a synchronous injected stream that never yields to the timer.
+    // At 20 ms per packet this also covers the full 10 s handshake deadline.
+    for _ in 0..=500 {
         let frame = media.inbound.next().await.ok_or_else(failed)??;
         validate_frame(&frame, max_frame_bytes)?;
         let RealtimeFrame::Text(data) = &frame else {
@@ -122,6 +124,7 @@ async fn await_session(
         }
         return Ok(frame);
     }
+    Err(failed())
 }
 
 /// Start the Codex V3 WebRTC call on the selected ChatGPT account. The SDP
