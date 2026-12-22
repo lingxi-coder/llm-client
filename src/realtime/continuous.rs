@@ -208,7 +208,41 @@ impl RealtimeCodec for Continuous {
         match name {
             "session.started" if !self.google => events.push(RealtimeEvent::SessionReady),
             "interaction.created" if self.google => events.push(RealtimeEvent::SessionReady),
-            "session.output_audio.delta" if self.rtc => {} // WebRTC already carries the audio.
+            "session.output_audio.delta" | "output_audio.delta" if self.rtc => {} // Opus already carries the audio.
+            "input_transcript.added" | "output_transcript.added" if self.rtc => {
+                if let Some(delta) = v["item"]["text"].as_str() {
+                    events.push(RealtimeEvent::Transcript {
+                        direction: if name == "input_transcript.added" {
+                            RealtimeTranscriptDirection::Input
+                        } else {
+                            RealtimeTranscriptDirection::Output
+                        },
+                        update: RealtimeTranscriptUpdate::Delta,
+                        text: delta.into(),
+                        item_id: v["item"]["id"].as_str().map(str::to_owned),
+                        turn_id: None,
+                        final_chunk: false,
+                    });
+                }
+            }
+            "turn.done" if self.rtc => {
+                let turn = &v["turn"];
+                let direction = match turn["role"].as_str() {
+                    Some("user") => RealtimeTranscriptDirection::Input,
+                    Some("assistant") => RealtimeTranscriptDirection::Output,
+                    _ => return Ok(events),
+                };
+                if let Some(transcript) = turn["transcript"].as_str() {
+                    events.push(RealtimeEvent::Transcript {
+                        direction,
+                        update: RealtimeTranscriptUpdate::Replace,
+                        text: transcript.into(),
+                        item_id: None,
+                        turn_id: turn["id"].as_str().map(str::to_owned),
+                        final_chunk: true,
+                    });
+                }
+            }
             "session.output_audio.delta" | "output.audio.append" => {
                 if let Some(mime) = v["mime_type"].as_str() {
                     if !matches!(mime, "audio/pcm;rate=24000" | "audio/pcm") {

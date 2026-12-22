@@ -341,8 +341,6 @@ async fn isolated_voice_websockets_never_import_history_or_tools() {
 struct StreamFixture {
     io: Transport,
     replies: Vec<Value>,
-    offers: Mutex<Vec<lingxi_llm_client::HttpRequest>>,
-    answer: Value,
 }
 #[async_trait]
 impl RealtimeTransport for StreamFixture {
@@ -453,9 +451,13 @@ async fn full_duplex_wire_is_pinned_and_sends_pcm_without_manual_commits() {
         assert_eq!(c.events.next().await, Some(RealtimeEvent::SessionReady));
         if provider == "xai" {
             // The advanced Grok adapter retains raw events alongside normalized events.
-            for name in ["session.created","session.updated"]{
-                if name=="session.updated"{assert_eq!(c.events.next().await, Some(RealtimeEvent::SessionReady));}
-                assert!(matches!(c.events.next().await,Some(RealtimeEvent::ProviderEvent{name:ref n,..}) if n==name));
+            for name in ["session.created", "session.updated"] {
+                if name == "session.updated" {
+                    assert_eq!(c.events.next().await, Some(RealtimeEvent::SessionReady));
+                }
+                assert!(
+                    matches!(c.events.next().await,Some(RealtimeEvent::ProviderEvent{name:ref n,..}) if n==name)
+                );
             }
         }
         let Some(RealtimeEvent::AudioDelta { data, format, .. }) = c.events.next().await else {
@@ -572,38 +574,49 @@ use lingxi_llm_client::{
     providers::openai::codex_voice as voice,
     HttpRequest, StreamResponse,
 };
+struct VoiceGateway {
+    offers: Mutex<Vec<HttpRequest>>,
+    location: Option<&'static str>,
+}
 #[async_trait]
-impl lingxi_llm_client::Transport for StreamFixture {
+impl lingxi_llm_client::Transport for VoiceGateway {
     async fn send(&self, req: HttpRequest) -> Result<StreamResponse, LlmError> {
         self.offers.lock().unwrap().push(req);
         Ok(StreamResponse {
             status: 201,
-            headers: vec![],
-            body: stream::iter([Ok(self.answer.to_string().into())]).boxed(),
+            headers: self
+                .location
+                .into_iter()
+                .map(|v| ("location".to_owned(), v.to_owned()))
+                .collect(),
+            body: stream::iter([Ok("v=0\r\n".into()), Ok("m=audio".into())]).boxed(),
         })
     }
 }
-struct Peer(Arc<Mutex<Vec<RealtimeFrame>>>);
+struct Peer {
+    output: Arc<Mutex<Vec<RealtimeFrame>>>,
+    welcome: Value,
+}
 #[async_trait]
 impl voice::VoicePeer for Peer {
     async fn offer(&mut self) -> Result<String, RealtimeError> {
         Ok("synthetic-sdp".into())
     }
-    async fn accept(
-        self: Box<Self>,
-        sdp: String,
-        bootstrap: String,
-    ) -> Result<RealtimeConnection, RealtimeError> {
-        assert_eq!(sdp, "answer");
-        let v: Value = serde_json::from_str(&bootstrap).unwrap();
-        assert_eq!(v["event"]["app_prewarm"]["thread_id"], "thread");
-        assert_eq!(v["event"]["app"]["model"], voice::MODEL);
-        assert!(!bootstrap.contains("synthetic-token"));
+    async fn accept(self: Box<Self>, answer: String) -> Result<RealtimeConnection, RealtimeError> {
+        assert_eq!(answer, "v=0\r\nm=audio");
+        let event = |v: Value| Ok(RealtimeFrame::text(v.to_string()));
         Ok(RealtimeConnection {
-            outbound: Box::new(Sink(self.0)),
-            inbound: stream::iter([Ok(RealtimeFrame::binary(vec![1, 2]))])
-                .chain(stream::pending())
-                .boxed(),
+            outbound:Box::new(Sink(self.output)),
+            inbound:stream::iter([
+                Ok(RealtimeFrame::binary(vec![0,0])),
+                event(self.welcome),
+                event(json!({"type":"input_transcript.added","item":{"id":"i","text":"海豚"}})),
+                event(json!({"type":"output_transcript.added","item":{"id":"o","text":"729"}})),
+                event(json!({"type":"turn.done","turn":{"id":"t","role":"assistant","transcript":"海豚729"}})),
+                event(json!({"type":"output_audio.delta","audio":"invalid-duplicate"})),
+                Ok(RealtimeFrame::binary(vec![1,2])),
+                event(json!({"type":"session.usage.updated","usage":{"audio_duration_ms":160}})),
+            ]).chain(stream::pending()).boxed(),
         })
     }
 }
@@ -630,16 +643,36 @@ async fn codex_voice_is_one_shot_webrtc_and_workspace_bound() {
             Some("gpt-live-1")
         )
         .is_err());
-    for (account, id, passes) in [
-        ("account.B", "live_123", false),
-        ("account.A", "live_a/redirect", false),
-        ("account.A", "live_123", true),
+    let valid = Some("/v1/realtime/calls/rtc_123");
+    let welcome = json!({"type":"session.started","session":{"id":"rtc_123","expires_at":42}});
+    for (account, location, first, passes) in [
+        ("account.B", valid, welcome.clone(), false),
+        ("account.A", None, welcome.clone(), false),
+        (
+            "account.A",
+            Some("/v1/realtime/calls/rtc_123/redirect"),
+            welcome.clone(),
+            false,
+        ),
+        (
+            "account.A",
+            Some("/v1/realtime/calls/rtc_other"),
+            welcome.clone(),
+            false,
+        ),
+        ("account.A", valid, json!({"type":"error"}), false),
+        (
+            "account.A",
+            valid,
+            json!({"type":"session.started","session":{"id":"rtc_123","model":"other"}}),
+            false,
+        ),
+        ("account.A", valid, welcome, true),
     ] {
-        let fixture = Arc::new(StreamFixture {
-            answer: json!({"transport":{"type":"webrtc","sdp":"answer"},"call_id":id}),
-            replies: vec![json!({"type":"session.started","session":{"id":id}})],
-            ..Default::default()
-        });
+        let fixture = VoiceGateway {
+            offers: Mutex::default(),
+            location,
+        };
         let login = voice::VoiceLogin::new(
             account.into(),
             Secret::new("synthetic-token".into()),
@@ -654,9 +687,12 @@ async fn codex_voice_is_one_shot_webrtc_and_workspace_bound() {
             login,
             "thread",
             "voice",
-            Box::new(Peer(mic.clone())),
-            fixture.as_ref(),
-            fixture.clone(),
+            "rt",
+            Box::new(Peer {
+                output: mic.clone(),
+                welcome: first,
+            }),
+            &fixture,
             RealtimeLimits::default(),
         )
         .await;
@@ -665,20 +701,28 @@ async fn codex_voice_is_one_shot_webrtc_and_workspace_bound() {
             fixture.offers.lock().unwrap().len(),
             usize::from(account == "account.A")
         );
-        assert_eq!(
-            fixture.io.requests.lock().unwrap().len(),
-            usize::from(passes)
-        );
+        assert!(mic.lock().unwrap().is_empty());
         if !passes {
             continue;
         }
         let mut c = out.unwrap();
         let pump = tokio::spawn(c.driver.run());
         assert_eq!(c.events.next().await, Some(RealtimeEvent::SessionReady));
-        assert!(matches!(
-            c.events.next().await,
-            Some(RealtimeEvent::AudioDelta { .. })
-        ));
+        for (who, content, done) in [
+            (RealtimeTranscriptDirection::Input, "海豚", false),
+            (RealtimeTranscriptDirection::Output, "729", false),
+            (RealtimeTranscriptDirection::Output, "海豚729", true),
+        ] {
+            assert!(
+                matches!(c.events.next().await,Some(RealtimeEvent::Transcript{direction,text,final_chunk,..}) if direction==who && text==content && final_chunk==done)
+            );
+        }
+        assert!(
+            matches!(c.events.next().await,Some(RealtimeEvent::AudioDelta{data,..}) if data.as_ref()==[1,2])
+        );
+        assert!(
+            matches!(c.events.next().await,Some(RealtimeEvent::Usage{native,..}) if native["audio_duration_ms"]==160)
+        );
         c.control
             .send(RealtimeInput::Audio {
                 format: c.input_format,
@@ -695,20 +739,25 @@ async fn codex_voice_is_one_shot_webrtc_and_workspace_bound() {
             &[RealtimeFrame::binary(vec![3, 4])]
         );
         let req = &fixture.offers.lock().unwrap()[0];
-        assert_eq!(req.url, "https://chatgpt.com/realtime/v1/voice/connections");
+        assert_eq!(req.url,"https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas");
+        assert_eq!(req.method, "POST");
         assert!(!format!("{req:?}").contains("synthetic-"));
-        let ws = &fixture.io.requests.lock().unwrap()[0];
         assert_eq!(
-            ws.endpoint,
-            "wss://chatgpt.com/backend-api/codex-voice/live/live_123"
+            serde_json::from_slice::<Value>(&req.body).unwrap(),
+            json!({
+                "sdp":"synthetic-sdp","session":{"model":voice::MODEL,"instructions":"","delegation":{"type":"client"}}
+            })
         );
-        for headers in [&req.headers, &ws.headers] {
-            assert!(headers.contains(&("Authorization".into(), "Bearer synthetic-token".into())));
-            assert!(headers.contains(&("ChatGPT-Account-ID".into(), "workspace".into())));
+        for (k, v) in [
+            ("Authorization", "Bearer synthetic-token"),
+            ("ChatGPT-Account-ID", "workspace"),
+            ("thread-id", "thread"),
+            ("session-id", "thread"),
+            ("voice-session-id", "voice"),
+            ("x-session-id", "rt"),
+            ("openai-alpha", "quicksilver=v2"),
+        ] {
+            assert!(req.headers.contains(&(k.into(), v.into())));
         }
-        assert_eq!(
-            frames(&fixture.io),
-            vec![json!({"type":"session.history","items":[]})]
-        );
     }
 }

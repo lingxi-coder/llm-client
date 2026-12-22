@@ -1,5 +1,5 @@
 //! Account-scoped local Live call. The host owns the WebRTC peer and Opus.
-//! The gateway and observer are fixed, never derived from a user-provided URL.
+//! Signaling is pinned to ChatGPT and never derived from a user-provided URL.
 //! A lost answer may have allocated a call. Never replay the offer.
 use crate::{
     audio::{AudioOperation, AudioRoute},
@@ -8,14 +8,13 @@ use crate::{
     ClientSnapshot, HttpRequest, Transport,
 };
 use async_trait::async_trait;
-use bytes::Bytes;
 use futures::{stream, StreamExt};
 use serde_json::{json, Value};
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 pub const MODEL: &str = "gpt-live-1.1-codex";
-const GATEWAY: &str = "https://chatgpt.com/realtime/v1/voice/connections";
-const OBSERVER: &str = "wss://chatgpt.com/backend-api/codex-voice/live";
+const GATEWAY: &str =
+    "https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas";
 const SDP_LIMIT: usize = 64 * 1024;
 
 fn invalid() -> RealtimeError {
@@ -35,7 +34,7 @@ fn identifier(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-/// Not a service API key. Only the two account-bound voice endpoints can use it.
+/// Account-bound access grant for the ChatGPT signaling endpoint.
 #[derive(Clone)]
 pub struct VoiceLogin {
     profile: String,
@@ -67,36 +66,67 @@ impl VoiceLogin {
     }
 }
 
-/// A one-shot WebRTC peer with an ordered oai-events channel. The returned
-/// connection carries only binary mono PCM16LE at 24 kHz in both directions.
+/// A single-use peer with an ordered oai-events data channel. Send and receive
+/// mono PCM16LE (24 kHz) as binary frames, and receive channel events as text.
 #[async_trait]
 pub trait VoicePeer: Send {
     async fn offer(&mut self) -> Result<String, RealtimeError>;
-    async fn accept(
-        self: Box<Self>,
-        answer: String,
-        bootstrap: String,
-    ) -> Result<RealtimeConnection, RealtimeError>;
+    async fn accept(self: Box<Self>, answer: String) -> Result<RealtimeConnection, RealtimeError>;
 }
 
-fn parse_answer(bytes: &[u8]) -> Result<(String, String), RealtimeError> {
-    let v: Value = serde_json::from_slice(bytes).map_err(|_| failed())?;
-    if v["transport"]["type"] != "webrtc" {
+// The Location is metadata, never a redirect or an authority for credentials.
+fn call_id(headers: &[(String, String)]) -> Result<String, RealtimeError> {
+    let mut locations = headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("location"));
+    let (_, location) = locations.next().ok_or_else(failed)?;
+    if locations.next().is_some() || location.len() > 4096 {
         return Err(failed());
     }
-    let id = v["call_id"]
-        .as_str()
-        .filter(|id| identifier(id) && id.starts_with("live_") && id.len() > 5)
-        .ok_or_else(failed)?;
-    let answer = v["transport"]["sdp"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty() && s.len() <= SDP_LIMIT)
-        .ok_or_else(failed)?;
-    Ok((id.into(), answer.into()))
+    let path = location
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('/');
+    let id = path.rsplit('/').next().unwrap_or_default();
+    let uuid = id.len() == 36
+        && id.bytes().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        });
+    if !identifier(id) || !(uuid || (id.starts_with("rtc_") && id.len() > 4)) {
+        return Err(failed());
+    }
+    Ok(id.to_owned())
 }
 
-/// Connect an explicitly selected, standalone local call. No Agent instructions,
-/// tools, existing conversation or device credentials are sent as voice history.
+async fn await_session(
+    media: &mut RealtimeConnection,
+    call_id: &str,
+    max_frame_bytes: usize,
+) -> Result<RealtimeFrame, RealtimeError> {
+    // RTP and SCTP arrive independently. Silence can precede session.started.
+    // Never admit the microphone on an SDP answer or media packet alone.
+    loop {
+        let frame = media.inbound.next().await.ok_or_else(failed)??;
+        validate_frame(&frame, max_frame_bytes)?;
+        let RealtimeFrame::Text(data) = &frame else {
+            continue;
+        };
+        let event: Value = serde_json::from_slice(data).map_err(|_| failed())?;
+        if event["type"] != "session.started"
+            || event["session"]["id"] != call_id
+            || event["session"].get("model").is_some_and(|m| m != MODEL)
+        {
+            return Err(failed());
+        }
+        return Ok(frame);
+    }
+}
+
+/// Start the Codex V3 WebRTC call on the selected ChatGPT account. The SDP
+/// request configures a standalone session with no Agent history or tools.
+/// Both the media and the session events arrive on this one peer.
 #[allow(clippy::too_many_arguments)]
 pub async fn connect(
     snapshot: &ClientSnapshot,
@@ -104,9 +134,9 @@ pub async fn connect(
     login: VoiceLogin,
     thread_id: &str,
     voice_id: &str,
+    realtime_id: &str,
     mut peer: Box<dyn VoicePeer>,
     http: &dyn Transport,
-    ws: Arc<dyn RealtimeTransport>,
     limits: RealtimeLimits,
 ) -> Result<ConnectedAudioConversation, RealtimeError> {
     validate_limits(limits)?;
@@ -121,19 +151,24 @@ pub async fn connect(
             .is_err()
         || !identifier(thread_id)
         || !identifier(voice_id)
+        || !identifier(realtime_id)
     {
         return Err(invalid());
     }
     let mut headers = vec![
         (
-            "Authorization".to_string(),
+            "Authorization".into(),
             format!("Bearer {}", login.token.expose_secret()),
         ),
         ("ChatGPT-Account-ID".into(), login.account_id),
         ("thread-id".into(), thread_id.into()),
         ("session-id".into(), thread_id.into()),
         ("voice-session-id".into(), voice_id.into()),
+        ("x-session-id".into(), realtime_id.into()),
+        ("openai-alpha".into(), "quicksilver=v2".into()),
         ("originator".into(), "lingxi".into()),
+        ("version".into(), env!("CARGO_PKG_VERSION").into()),
+        ("Content-Type".into(), "application/json".into()),
     ];
     if login.fedramp {
         headers.push(("X-OpenAI-Fedramp".into(), "true".into()));
@@ -142,16 +177,12 @@ pub async fn connect(
     if offer.trim().is_empty() || offer.len() > SDP_LIMIT {
         return Err(invalid());
     }
-    let mut http_headers = headers.clone();
-    http_headers.push(("Content-Type".into(), "application/json".into()));
-    http_headers.push(("x-session-id".into(), thread_id.into()));
-    let body = json!({"app":{"product":"codex","execution_variant":"local","thread_id":thread_id,"model":MODEL},
-        "transport":{"type":"webrtc","sdp":offer}});
+    let body = json!({"sdp":offer, "session":{"model":MODEL,"instructions":"","delegation":{"type":"client"}}});
     let mut response = http
         .send(HttpRequest {
             method: "POST".into(),
             url: GATEWAY.into(),
-            headers: http_headers,
+            headers,
             body: body.to_string().into(),
             http1_header_layout: None,
             timeout: Some(Duration::from_secs(20)),
@@ -161,105 +192,24 @@ pub async fn connect(
     if !(200..300).contains(&response.status) {
         return Err(failed());
     }
+    let id = call_id(&response.headers)?;
     let mut bytes = Vec::new();
     while let Some(part) = response.body.next().await {
         let part = part.map_err(|_| failed())?;
-        if bytes.len().saturating_add(part.len()) > 128 * 1024 {
+        if bytes.len().saturating_add(part.len()) > SDP_LIMIT {
             return Err(failed());
         }
         bytes.extend_from_slice(&part);
     }
-    let (call_id, answer) = parse_answer(&bytes)?;
-    headers.push(("x-session-id".into(), call_id.clone()));
-    headers.push(("openai-alpha".into(), "quicksilver=v2".into()));
-    let bootstrap = json!({"type":"application.event","event":{"type":"application.call.bootstrap",
-        "app":{"product":"codex","model":MODEL},"app_prewarm":{"thread_id":thread_id}}})
-    .to_string();
-    // The gateway waits for BOTH bootstrap and history. Do not block one on the other.
-    let observer = async {
-        let mut observer = ws
-            .connect(RealtimeConnectRequest {
-                endpoint: format!("{OBSERVER}/{call_id}"),
-                headers,
-                max_frame_bytes: limits.max_frame_bytes,
-            })
-            .await
-            .map_err(|_| failed())?;
-        observer
-            .outbound
-            .send(RealtimeFrame::text(
-                json!({"type":"session.history","items":[]}).to_string(),
-            ))
-            .await
-            .map_err(|_| failed())?;
-        Ok::<_, RealtimeError>(observer)
-    };
-    let (media, mut observer) = futures::try_join!(peer.accept(answer, bootstrap), observer)?;
-    let first = observer
-        .inbound
-        .next()
+    let answer = String::from_utf8(bytes).map_err(|_| failed())?;
+    if answer.lines().next() != Some("v=0") {
+        return Err(failed());
+    }
+    let mut media = peer.accept(answer).await?;
+    let first = crate::runtime::Deadline::after(Some(Duration::from_secs(10)))
+        .run(await_session(&mut media, &id, limits.max_frame_bytes))
         .await
-        .ok_or_else(failed)?
-        .map_err(|_| failed())?;
-    validate_frame(&first, limits.max_frame_bytes)?;
-    let RealtimeFrame::Text(ref bytes) = first else {
-        return Err(failed());
-    };
-    let started: Value = serde_json::from_slice(bytes).map_err(|_| failed())?;
-    if started["type"] != "session.started"
-        || started["session"]["id"] != call_id
-        || started["session"]["model"]
-            .as_str()
-            .is_some_and(|m| m != MODEL)
-    {
-        return Err(failed());
-    }
-    // Keep both legs live. An EOF on either leg must stop the other and capture.
-    let eof = || stream::once(async { Err(RealtimeError::UnexpectedRemoteClose) });
-    let events = observer.inbound.map(|f| match f {
-        Ok(RealtimeFrame::Text(data)) => Ok(RealtimeFrame::Text(data)),
-        _ => Err(failed()),
-    });
-    let audio = media.inbound.map(|f| match f {
-        Ok(RealtimeFrame::Binary(data)) => Ok(RealtimeFrame::Binary(data)),
-        _ => Err(failed()),
-    });
-    let inbound = stream::iter([Ok(first)])
-        .chain(stream::select(events.chain(eof()), audio.chain(eof())))
-        .boxed();
-    continuous::connected(
-        RealtimeConnection {
-            inbound,
-            outbound: Box::new(Pair {
-                media: media.outbound,
-                observer: observer.outbound,
-            }),
-        },
-        MODEL,
-        limits,
-    )
-}
-struct Pair {
-    media: Box<dyn RealtimeSink>,
-    observer: Box<dyn RealtimeSink>,
-}
-#[async_trait]
-impl RealtimeSink for Pair {
-    async fn send(&mut self, f: RealtimeFrame) -> Result<(), RealtimeError> {
-        if !matches!(f, RealtimeFrame::Binary(_)) {
-            return Err(invalid());
-        }
-        self.media.send(f).await
-    }
-    async fn ping(&mut self, p: Bytes) -> Result<(), RealtimeError> {
-        self.observer.ping(p).await
-    }
-    fn abort(&mut self) {
-        self.media.abort();
-        self.observer.abort();
-    }
-    async fn close(&mut self, c: RealtimeClose) -> Result<(), RealtimeError> {
-        let (a, b) = futures::join!(self.media.close(c.clone()), self.observer.close(c));
-        a.and(b)
-    }
+        .map_err(|_| failed())??;
+    media.inbound = stream::iter([Ok(first)]).chain(media.inbound).boxed();
+    continuous::connected(media, MODEL, limits)
 }
