@@ -222,7 +222,7 @@ pub(crate) fn request_to<'a>(
                         WireValue::raw_json(&req.tools[index].description),
                     )
                     .with(
-                        "parameters",
+                        "parametersJsonSchema",
                         WireValue::raw_json(&req.tools[index].input_schema),
                     )
             })
@@ -624,11 +624,13 @@ fn encode_part<'a>(
     Ok(part.map(WireValue::from))
 }
 
+// ToolSpec carries JSON Schema. Google's "parameters" instead decodes a
+// protobuf Schema and rejects keywords such as if/then and additionalProperties.
 fn encode_tool(t: &ToolSpec) -> Value {
     json!({
         "name": t.name,
         "description": Value::Null,
-        "parameters": Value::Null,
+        "parametersJsonSchema": Value::Null,
     })
 }
 

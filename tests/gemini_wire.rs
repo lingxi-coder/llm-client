@@ -275,6 +275,12 @@ fn the_system_prompt_is_a_system_instruction() {
 
 #[test]
 fn tools_are_wrapped_in_function_declarations() {
+    let schema = json!({
+        "type": "object",
+        "properties": {"path": {"type": "string"}, "offset": {"type": "integer"}},
+        "additionalProperties": false,
+        "allOf": [{"if": {"required": ["offset"]}, "then": {"required": ["path"]}}]
+    });
     let mut req = request(vec![user("hi")]);
     req.tools.push(ToolSpec {
         tool_type: None,
@@ -282,7 +288,7 @@ fn tools_are_wrapped_in_function_declarations() {
         name: "read".to_owned(),
         description: lingxi_llm_client::protocol::JsonPayload::string("read a file"),
         input_schema: lingxi_llm_client::protocol::JsonPayload::from_generated_value(
-            &json!({"type": "object"}),
+            &schema,
         )
         .expect("schema fixture is valid JSON"),
         strict: false,
@@ -299,7 +305,10 @@ fn tools_are_wrapped_in_function_declarations() {
         ),
         false,
     ));
-    assert_eq!(b["tools"][0]["functionDeclarations"][0]["name"], "read");
+    let declaration = &b["tools"][0]["functionDeclarations"][0];
+    assert_eq!(declaration["name"], "read");
+    assert_eq!(declaration["parametersJsonSchema"], schema);
+    assert!(declaration.get("parameters").is_none());
     assert_eq!(b["toolConfig"]["functionCallingConfig"]["mode"], "AUTO");
 }
 

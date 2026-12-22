@@ -101,7 +101,7 @@ fn text_tool_schema_results_media_and_additive_extras_keep_exact_wire_bytes() {
             json!({
                 "audit_tag":"keep", "systemInstruction":{"parts":[{"text":TEXT}]},
                 "toolConfig":{"functionCallingConfig":{"mode":"AUTO"}},
-                "tools":[{"functionDeclarations":[{"name":"lookup","description":TEXT,"parameters":schema}]}],
+                "tools":[{"functionDeclarations":[{"name":"lookup","description":TEXT,"parametersJsonSchema":schema}]}],
                 "contents":[
                     {"role":"user","parts":[{"text":TEXT},{"fileData":{"fileUri":"https://test.invalid/image.png"}}]},
                     {"role":"model","parts":[{"text":"calling"},{"functionCall":{"name":"lookup","args":{"query":TEXT}}}]},
