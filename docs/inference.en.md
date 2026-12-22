@@ -64,7 +64,7 @@ fn request() -> ChatRequest {
 }
 ```
 
-Use `ThinkingBudget::Tokens(n)` for a numeric budget, `ThinkingBudget::Dynamic` for dynamic allocation, and `ThinkingMode::Disabled` to turn thinking off. The model must support each setting. `max_tokens` remains a separate output limit; a thinking budget is generally a target rather than a guaranteed spend.
+Use `ThinkingBudget::Tokens(n)` for a numeric budget, `ThinkingBudget::Dynamic` for dynamic allocation, and `ThinkingMode::Disabled` to turn thinking off. The model must support each setting. OpenAI Chat and Responses have no switch, so there `Disabled` is sent as `effort: none`, whether or not the model lists that level. `max_tokens` remains a separate output limit; a thinking budget is generally a target rather than a guaranteed spend.
 
 | Connection | Mapping |
 | --- | --- |

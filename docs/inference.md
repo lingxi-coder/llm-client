@@ -64,7 +64,7 @@ fn request() -> ChatRequest {
 }
 ```
 
-数值预算使用 `ThinkingBudget::Tokens(n)`，动态预算使用 `ThinkingBudget::Dynamic`，关闭思考使用 `ThinkingMode::Disabled`。这些设置必须分别被模型支持。`max_tokens` 是独立的输出限制；思考预算通常只是目标，不代表确定费用。
+数值预算使用 `ThinkingBudget::Tokens(n)`，动态预算使用 `ThinkingBudget::Dynamic`，关闭思考使用 `ThinkingMode::Disabled`。这些设置必须分别被模型支持。OpenAI Chat 和 Responses 协议没有单独的开关，`Disabled` 以 `effort: none` 发送，与模型是否列出该等级无关。`max_tokens` 是独立的输出限制；思考预算通常只是目标，不代表确定费用。
 
 | 连接 | 控制映射 |
 | --- | --- |

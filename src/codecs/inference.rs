@@ -340,15 +340,15 @@ pub(crate) fn validate(
             .filter(|e| f.effort_mode_error(thinking.mode, *e).is_none())
     });
     if let Some(effort) = effort {
-        // MiniMax M3's Responses effort=none is an on/off mapping, not a
-        // claim that the model supports adjustable reasoning depth.
-        let minimax_disable = profile.provider_id.as_str() == "minimax"
-            && profile.protocol == ProtocolFamily::OpenAiResponses
-            && effort == ReasoningEffort::None
+        // These wires have no thinking switch: effort=none is how they say
+        // disabled, not a claim that the model has such a level or takes
+        // levels at all. Whether it can be sent is a fact about the mode.
+        let disables = matches!(
+            rw,
+            ReasoningWire::OpenAiChat | ReasoningWire::OpenAiResponses
+        ) && effort == ReasoningEffort::None
             && f.supports_mode(ThinkingMode::Disabled) == CapabilitySupport::Supported;
-        if !minimax_disable
-            && f.supports_effort(thinking.mode, effort) == CapabilitySupport::Unsupported
-        {
+        if !disables && f.supports_effort(thinking.mode, effort) == CapabilitySupport::Unsupported {
             return Err(reject("the requested effort"));
         }
     }

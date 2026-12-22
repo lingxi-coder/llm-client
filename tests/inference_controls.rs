@@ -248,6 +248,101 @@ fn known_unsupported_controls_fail_instead_of_being_dropped() {
 }
 
 #[test]
+fn disabling_thinking_is_effort_none_where_the_wire_has_no_switch() {
+    // These models list no `none` level, and Gemini 2.5 and MiniMax M3 take no
+    // level at all. Their providers document `none` as the way to turn it off.
+    for (name, model, field) in [
+        ("deepseek-responses", "deepseek-flash", "/reasoning/effort"),
+        ("deepseek-responses", "deepseek-v4-pro", "/reasoning/effort"),
+        ("gemini-chat", "gemini-2.5-flash", "/reasoning_effort"),
+        ("gemini-chat", "gemini-2.5-flash-lite", "/reasoning_effort"),
+        ("minimax-responses", "MiniMax-M3", "/reasoning/effort"),
+        ("openai", "gpt-5.2", "/reasoning/effort"),
+    ] {
+        let p = preset(name);
+        assert!(p.models.iter().any(|m| m.request_model == model));
+        for thinking in [json!({"mode":"disabled"}), json!({"effort":"none"})] {
+            let b = body(&p, &request(model, thinking.clone(), Value::Null));
+            assert_eq!(
+                b.pointer(field),
+                Some(&json!("none")),
+                "{name}: {model} {thinking}"
+            );
+        }
+    }
+    for (name, model) in [
+        ("gemini-chat", "gemini-2.5-pro"),
+        ("minimax-responses", "MiniMax-M2.7"),
+        ("openai", "gpt-6.3-astra"),
+    ] {
+        let p = preset(name);
+        assert!(p.models.iter().any(|m| m.request_model == model));
+        for thinking in [json!({"mode":"disabled"}), json!({"effort":"none"})] {
+            assert!(
+                matches!(
+                    encode(&p, &request(model, thinking.clone(), Value::Null)),
+                    Err(LlmError::UnsupportedCapability { .. })
+                ),
+                "{name}: {model} {thinking}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_reasoning_selection_offered_by_a_preset_can_be_sent() {
+    use reasoning::{
+        apply_reasoning_selection, reasoning_control_spec, ReasoningSelection as Selection,
+        ReasoningTarget,
+    };
+    let mut refused = Vec::new();
+    let mut sent = 0;
+    for p in builtin_providers().unwrap() {
+        for model in &p.models {
+            let name = &model.request_model;
+            let features = model.info.features.on_connection(&p.info.features);
+            let mut plain = request(name, Value::Null, Value::Null);
+            plain.max_tokens = Some(64_000);
+            if encode(&p, &plain).is_err() {
+                // An image or audio model: chat cannot reach it at all.
+                continue;
+            }
+            let target = ReasoningTarget {
+                profile_name: Some(&p.profile_name),
+                protocol: &p.protocol,
+                base_url: &p.base_url,
+                model: name,
+                features: &features,
+                inference: &p.inference,
+            };
+            let spec = reasoning_control_spec(target);
+            let offered = [Selection::Disabled, Selection::Enabled]
+                .into_iter()
+                .chain(spec.levels.iter().cloned().map(Selection::Level))
+                .chain(
+                    spec.token_budget
+                        .iter()
+                        .flat_map(|range| [range.min, range.max.min(32_000)])
+                        .map(Selection::TokenBudget),
+                )
+                .filter(|selection| spec.supports(selection));
+            for selection in offered {
+                let mut req = plain.clone();
+                apply_reasoning_selection(&mut req, target, selection.clone()).unwrap();
+                match encode(&p, &req) {
+                    Ok(_) => sent += 1,
+                    Err(error) => {
+                        refused.push(format!("{} {name} {selection:?}: {error}", p.profile_name))
+                    }
+                }
+            }
+        }
+    }
+    assert!(sent > 500, "only {sent} selections were tried");
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+}
+
+#[test]
 fn opus_5_5_encodes_every_effort_level() {
     let p = preset("anthropic");
     for effort in ["low", "medium", "high", "xhigh", "max"] {
