@@ -336,3 +336,379 @@ async fn isolated_voice_websockets_never_import_history_or_tools() {
         .is_err());
     }
 }
+
+#[derive(Default)]
+struct StreamFixture {
+    io: Transport,
+    replies: Vec<Value>,
+    offers: Mutex<Vec<lingxi_llm_client::HttpRequest>>,
+    answer: Value,
+}
+#[async_trait]
+impl RealtimeTransport for StreamFixture {
+    async fn connect(
+        &self,
+        request: RealtimeConnectRequest,
+    ) -> Result<RealtimeConnection, RealtimeError> {
+        self.io.requests.lock().unwrap().push(request);
+        Ok(RealtimeConnection {
+            outbound: Box::new(Sink(self.io.frames.clone())),
+            inbound: stream::iter(
+                self.replies
+                    .clone()
+                    .into_iter()
+                    .map(|v| Ok(RealtimeFrame::text(v.to_string()))),
+            )
+            .chain(stream::pending())
+            .boxed(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn full_duplex_wire_is_pinned_and_sends_pcm_without_manual_commits() {
+    for (provider, base, model, rate) in [
+        (
+            "google",
+            "https://generativelanguage.googleapis.com/v1beta",
+            "gemini-live-duplex-1",
+            16000,
+        ),
+        ("openai", "https://api.openai.com/v1", "gpt-live-1.2", 24000),
+        ("openai", "https://api.openai.com/v1", "gpt-live-1", 24000),
+        ("xai", "https://api.x.ai/v1", "grok-voice-3.0", 24000),
+    ] {
+        let stream = Arc::new(StreamFixture {
+            replies: match provider {
+                "google" => vec![
+                    json!({"event_type":"interaction.created","interaction_id":"i"}),
+                    json!({"event_type":"output.audio.append","data":"AQI="}),
+                ],
+                "xai" => vec![
+                    json!({"type":"session.created"}),
+                    json!({"type":"session.updated"}),
+                    json!({"type":"response.output_audio.delta","delta":"AQI="}),
+                ],
+                _ => vec![
+                    json!({"type":"session.started","session":{"model":model}}),
+                    json!({"type":"session.output_audio.delta","delta":"AQI="}),
+                ],
+            },
+            ..Default::default()
+        });
+        let s = snapshot(provider, base);
+        let route = AudioRoute::new("audio-account", "account");
+        let config = AudioRealtimeConfig {
+            model: Some(model.into()),
+            ..Default::default()
+        };
+        assert!(!supports_agent_audio(model));
+        assert!(connect_audio_conversation(
+            &s,
+            &route,
+            config.clone(),
+            vec![tool()],
+            history(),
+            Secret::new("fake".into()),
+            stream.clone(),
+            RealtimeLimits::default()
+        )
+        .await
+        .is_err());
+        assert!(stream.io.requests.lock().unwrap().is_empty());
+        let key = Secret::new("fake".into());
+        let mut c = if provider == "xai" {
+            connect_grok_audio(
+                &s,
+                &route,
+                config,
+                key,
+                stream.clone(),
+                RealtimeLimits::default(),
+                true,
+            )
+            .await
+            .unwrap()
+        } else {
+            connect_isolated_audio(
+                &s,
+                &route,
+                config,
+                key,
+                stream.clone(),
+                RealtimeLimits::default(),
+            )
+            .await
+            .unwrap()
+        };
+        assert_eq!(c.model, model);
+        assert!(!c.capabilities.tools && !c.capabilities.history_import);
+        assert_eq!(
+            c.input_format,
+            RealtimeAudioFormat::Pcm16 {
+                sample_rate_hz: rate
+            }
+        );
+        let pump = tokio::spawn(c.driver.run());
+        assert_eq!(c.events.next().await, Some(RealtimeEvent::SessionReady));
+        if provider == "xai" {
+            // The advanced Grok adapter retains raw events alongside normalized events.
+            for name in ["session.created","session.updated"]{
+                if name=="session.updated"{assert_eq!(c.events.next().await, Some(RealtimeEvent::SessionReady));}
+                assert!(matches!(c.events.next().await,Some(RealtimeEvent::ProviderEvent{name:ref n,..}) if n==name));
+            }
+        }
+        let Some(RealtimeEvent::AudioDelta { data, format, .. }) = c.events.next().await else {
+            panic!("no output audio")
+        };
+        assert_eq!(&data[..], &[1, 2]);
+        assert_eq!(
+            format,
+            RealtimeAudioFormat::Pcm16 {
+                sample_rate_hz: 24000
+            }
+        );
+        assert!(c.control.send(RealtimeInput::CommitAudio).is_err());
+        c.control
+            .send(RealtimeInput::Audio {
+                data: vec![0, 0].into(),
+                format: c.input_format,
+            })
+            .unwrap();
+        c.control
+            .close(RealtimeClose::normal("test"))
+            .await
+            .unwrap();
+        pump.await.unwrap().unwrap();
+        let requests = stream.io.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        let sent = frames(&stream.io);
+        assert_eq!(sent.len(), 2);
+        match provider {
+            "google" => {
+                assert_eq!(
+                    requests[0].endpoint,
+                    "wss://generativelanguage.googleapis.com/v1beta/interactions/live"
+                );
+                assert_eq!(requests[0].headers[0].0, "x-goog-api-key");
+                assert_eq!(sent[0]["model"], model);
+                assert_eq!(sent[0]["store"], false);
+                assert_eq!(
+                    sent[1],
+                    json!({"event_type":"input.audio.append","data":"AAA="})
+                );
+            }
+            "xai" => {
+                assert_eq!(
+                    requests[0].endpoint,
+                    "wss://api.grok.com/v1/realtime?model=grok-voice-3.0"
+                );
+                assert_eq!(sent[0]["session"]["turn_detection"]["type"], "server_vad");
+                assert_eq!(sent[1]["type"], "input_audio_buffer.append");
+            }
+            _ => {
+                assert_eq!(
+                    requests[0].endpoint,
+                    "wss://api.openai.com/v1/live/sessions"
+                );
+                assert_eq!(sent[0]["session"]["model"], model);
+                assert_eq!(sent[1]["type"], "session.input_audio.append");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn duplex_never_substitutes_a_different_model_or_uses_a_voice_key_on_a_proxy() {
+    for (provider, base, id, welcome) in [
+        (
+            "google",
+            "https://generativelanguage.googleapis.com/v1beta",
+            "gemini-live-duplex-1",
+            json!({"event_type":"interaction.created","model":"gemini-3.8-live"}),
+        ),
+        (
+            "openai",
+            "https://api.openai.com/v1",
+            "gpt-live-1.2",
+            json!({"type":"session.started","session":{"model":"gpt-live-1"}}),
+        ),
+        (
+            "xai",
+            "https://proxy.invalid/v1",
+            "grok-voice-latest",
+            json!({}),
+        ),
+    ] {
+        let fixture = Arc::new(StreamFixture {
+            replies: vec![welcome],
+            ..Default::default()
+        });
+        let result = connect_isolated_audio(
+            &snapshot(provider, base),
+            &AudioRoute::new("audio-account", "account"),
+            AudioRealtimeConfig {
+                model: Some(id.into()),
+                ..Default::default()
+            },
+            Secret::new("fake".into()),
+            fixture.clone(),
+            RealtimeLimits::default(),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(
+            fixture.io.requests.lock().unwrap().len(),
+            usize::from(provider != "xai")
+        );
+    }
+    assert!(!supports_voice_interaction("gemini-3.8-live", true));
+    assert!(supports_voice_interaction("gemini-live-duplex-1", true));
+    assert!(!supports_voice_interaction("gpt-live-1.2", false));
+}
+
+use lingxi_llm_client::{
+    protocol::{AuthStrategy, LlmError},
+    providers::openai::codex_voice as voice,
+    HttpRequest, StreamResponse,
+};
+#[async_trait]
+impl lingxi_llm_client::Transport for StreamFixture {
+    async fn send(&self, req: HttpRequest) -> Result<StreamResponse, LlmError> {
+        self.offers.lock().unwrap().push(req);
+        Ok(StreamResponse {
+            status: 201,
+            headers: vec![],
+            body: stream::iter([Ok(self.answer.to_string().into())]).boxed(),
+        })
+    }
+}
+struct Peer(Arc<Mutex<Vec<RealtimeFrame>>>);
+#[async_trait]
+impl voice::VoicePeer for Peer {
+    async fn offer(&mut self) -> Result<String, RealtimeError> {
+        Ok("synthetic-sdp".into())
+    }
+    async fn accept(
+        self: Box<Self>,
+        sdp: String,
+        bootstrap: String,
+    ) -> Result<RealtimeConnection, RealtimeError> {
+        assert_eq!(sdp, "answer");
+        let v: Value = serde_json::from_str(&bootstrap).unwrap();
+        assert_eq!(v["event"]["app_prewarm"]["thread_id"], "thread");
+        assert_eq!(v["event"]["app"]["model"], voice::MODEL);
+        assert!(!bootstrap.contains("synthetic-token"));
+        Ok(RealtimeConnection {
+            outbound: Box::new(Sink(self.0)),
+            inbound: stream::iter([Ok(RealtimeFrame::binary(vec![1, 2]))])
+                .chain(stream::pending())
+                .boxed(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn codex_voice_is_one_shot_webrtc_and_workspace_bound() {
+    let p:ProviderProfile=serde_json::from_value(json!({"provider_id":"openai-chatgpt","profile_name":"account.A",
+        "base_url":"https://chatgpt.com/backend-api/codex","auth":AuthStrategy::ChatGptOAuth,"protocol":"open_ai_responses","models":[]})).unwrap();
+    let mut builder = LlmClientBuilder::new(&[p])
+        .unwrap()
+        .with_region(Region::International);
+    builder.register_authenticator(
+        AuthStrategy::ChatGptOAuth,
+        Arc::new(lingxi_llm_client::BearerAuthenticator),
+    );
+    let snapshot = builder.build().unwrap().snapshot();
+    let route = AudioRoute::new("account.A", "scope");
+    let caps = snapshot.audio().capabilities(&route).unwrap();
+    assert_eq!(caps.operations.len(), 1);
+    assert!(!caps.agent_conversation);
+    assert!(caps
+        .model(
+            lingxi_llm_client::audio::AudioOperation::NativeRealtime,
+            Some("gpt-live-1")
+        )
+        .is_err());
+    for (account, id, passes) in [
+        ("account.B", "live_123", false),
+        ("account.A", "live_a/redirect", false),
+        ("account.A", "live_123", true),
+    ] {
+        let fixture = Arc::new(StreamFixture {
+            answer: json!({"transport":{"type":"webrtc","sdp":"answer"},"call_id":id}),
+            replies: vec![json!({"type":"session.started","session":{"id":id}})],
+            ..Default::default()
+        });
+        let login = voice::VoiceLogin::new(
+            account.into(),
+            Secret::new("synthetic-token".into()),
+            "workspace".into(),
+            false,
+        )
+        .unwrap();
+        let mic = Arc::new(Mutex::new(vec![]));
+        let out = voice::connect(
+            &snapshot,
+            &route,
+            login,
+            "thread",
+            "voice",
+            Box::new(Peer(mic.clone())),
+            fixture.as_ref(),
+            fixture.clone(),
+            RealtimeLimits::default(),
+        )
+        .await;
+        assert_eq!(out.is_ok(), passes);
+        assert_eq!(
+            fixture.offers.lock().unwrap().len(),
+            usize::from(account == "account.A")
+        );
+        assert_eq!(
+            fixture.io.requests.lock().unwrap().len(),
+            usize::from(passes)
+        );
+        if !passes {
+            continue;
+        }
+        let mut c = out.unwrap();
+        let pump = tokio::spawn(c.driver.run());
+        assert_eq!(c.events.next().await, Some(RealtimeEvent::SessionReady));
+        assert!(matches!(
+            c.events.next().await,
+            Some(RealtimeEvent::AudioDelta { .. })
+        ));
+        c.control
+            .send(RealtimeInput::Audio {
+                format: c.input_format,
+                data: vec![3, 4].into(),
+            })
+            .unwrap();
+        c.control
+            .close(RealtimeClose::normal("test"))
+            .await
+            .unwrap();
+        pump.await.unwrap().unwrap();
+        assert_eq!(
+            mic.lock().unwrap().as_slice(),
+            &[RealtimeFrame::binary(vec![3, 4])]
+        );
+        let req = &fixture.offers.lock().unwrap()[0];
+        assert_eq!(req.url, "https://chatgpt.com/realtime/v1/voice/connections");
+        assert!(!format!("{req:?}").contains("synthetic-"));
+        let ws = &fixture.io.requests.lock().unwrap()[0];
+        assert_eq!(
+            ws.endpoint,
+            "wss://chatgpt.com/backend-api/codex-voice/live/live_123"
+        );
+        for headers in [&req.headers, &ws.headers] {
+            assert!(headers.contains(&("Authorization".into(), "Bearer synthetic-token".into())));
+            assert!(headers.contains(&("ChatGPT-Account-ID".into(), "workspace".into())));
+        }
+        assert_eq!(
+            frames(&fixture.io),
+            vec![json!({"type":"session.history","items":[]})]
+        );
+    }
+}

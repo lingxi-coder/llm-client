@@ -130,10 +130,17 @@ pub(crate) fn pin_realtime_scope(
         .pin()
         .map_err(map_error)?
         .profile(profile_name)
-        .is_some_and(|profile| profile.auth == crate::protocol::AuthStrategy::ChatGptPlan)
+        .is_some_and(|profile| {
+            matches!(
+                profile.auth,
+                crate::protocol::AuthStrategy::ChatGptPlan
+                    | crate::protocol::AuthStrategy::ChatGptOAuth
+            )
+        })
     {
         return Err(crate::realtime::RealtimeError::InvalidConfig {
-            message: "ChatGPT plan usage does not support Realtime or Live connections".into(),
+            message: "ChatGPT login cannot authorize public Realtime or Live API connections"
+                .into(),
         });
     }
     Ok(pinned)

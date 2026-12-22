@@ -8,9 +8,12 @@
 #[cfg(feature = "realtime-websocket")]
 mod websocket;
 
+pub(crate) mod continuous;
+pub use continuous::{requires_continuous_audio, supports_agent_audio, supports_voice_interaction};
 mod isolated;
 pub use isolated::{
-    connect_isolated_audio, connect_isolated_audio_in, isolated_events, isolated_input,
+    connect_grok_audio, connect_isolated_audio, connect_isolated_audio_in, isolated_events,
+    isolated_input,
 };
 mod audio;
 pub use audio::{connect_audio_conversation, AudioRealtimeConfig, ConnectedAudioConversation};
@@ -489,6 +492,15 @@ impl RealtimeSession {
             connection_send_initial(connection.outbound.as_mut(), frame).await?;
         }
 
+        Self::from_connection(connection, codec, limits)
+    }
+
+    pub(crate) fn from_connection(
+        connection: RealtimeConnection,
+        codec: Arc<dyn RealtimeCodec>,
+        limits: RealtimeLimits,
+    ) -> Result<(Self, RealtimeDriver), RealtimeError> {
+        validate_limits(limits)?;
         // futures mpsc gives every sender a private slot in addition to the
         // shared buffer. There is exactly one channel sender for each of these
         // channels, so subtract that slot to get the caller's exact limit.

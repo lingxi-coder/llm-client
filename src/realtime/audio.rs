@@ -62,7 +62,8 @@ pub async fn connect_audio_conversation(
         .or(descriptor.default_model.as_deref())
         .ok_or_else(|| invalid("native realtime requires an explicit audio model".into()))?
         .to_owned();
-    if model.trim().is_empty()
+    if !supports_agent_audio(&model)
+        || model.trim().is_empty()
         || !descriptor
             .models
             .iter()

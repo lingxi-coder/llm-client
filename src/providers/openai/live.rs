@@ -42,12 +42,15 @@ pub enum OpenAiLiveModel {
     #[default]
     #[serde(rename = "gpt-live-1")]
     GptLive1,
+    #[serde(rename = "gpt-live-1.2")]
+    GptLive12,
 }
 
 impl OpenAiLiveModel {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::GptLive1 => "gpt-live-1",
+            Self::GptLive12 => "gpt-live-1.2",
         }
     }
 }
@@ -1129,6 +1132,49 @@ impl RealtimeTransport for OpenAiLiveSetupTransport {
         connection.inbound = stream::iter(preface).chain(connection.inbound).boxed();
         Ok(connection)
     }
+}
+
+/// Reuse the same primary handshake and model acknowledgement for isolated PCM sessions.
+pub(crate) async fn connect_pcm(
+    transport: Arc<dyn RealtimeTransport>,
+    credential: Secret<String>,
+    model: &str,
+    voice: Option<String>,
+    limits: RealtimeLimits,
+) -> Result<RealtimeConnection, RealtimeError> {
+    let config = OpenAiLiveConfig {
+        model: match model {
+            "gpt-live-1" => OpenAiLiveModel::GptLive1,
+            "gpt-live-1.2" => OpenAiLiveModel::GptLive12,
+            _ => {
+                return Err(RealtimeError::InvalidConfig {
+                    message: "unsupported GPT-Live model".into(),
+                })
+            }
+        },
+        voice,
+        ..Default::default()
+    };
+    validate_config(&config)?;
+    validate_credential(&credential)?;
+    let setup_frame = encode_json_frame(build_session_start(&config))?;
+    validate_frame(&setup_frame, limits.max_frame_bytes)?;
+    let transport = OpenAiLiveSetupTransport {
+        inner: transport,
+        setup_frame,
+        max_frame_bytes: limits.max_frame_bytes,
+        expected_model: config.model,
+    };
+    transport
+        .connect(RealtimeConnectRequest {
+            endpoint: OPENAI_LIVE_WEBSOCKET_ENDPOINT.into(),
+            headers: vec![(
+                "Authorization".into(),
+                format!("Bearer {}", credential.expose_secret()),
+            )],
+            max_frame_bytes: limits.max_frame_bytes,
+        })
+        .await
 }
 
 struct OpenAiLiveSetupTransport {

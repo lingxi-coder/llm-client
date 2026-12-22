@@ -40,6 +40,39 @@ pub async fn connect_isolated_audio_in(
         .audio()
         .capabilities(route)
         .map_err(|_| invalid("unavailable audio profile"))?;
+    let requested = caps
+        .model(
+            crate::audio::AudioOperation::NativeRealtime,
+            config.model.as_deref(),
+        )
+        .map_err(|_| invalid("unsupported standalone model"))?;
+    let model_id = requested
+        .id
+        .as_deref()
+        .ok_or_else(|| invalid("missing model"))?;
+    if config.voice.as_ref().is_some_and(|v| {
+        (requires_continuous_audio(model_id) || caps.provider_id == "xai")
+            && !requested.voices.iter().any(|voice| &voice.id == v)
+    }) {
+        return Err(invalid("unknown voice for the selected model"));
+    }
+    if requires_continuous_audio(model_id) {
+        return continuous::connect(
+            &caps.provider_id,
+            model_id,
+            config.voice,
+            credential,
+            transport,
+            limits,
+        )
+        .await;
+    }
+    if caps.provider_id == "xai" {
+        return connect_grok_audio(
+            snapshot, route, config, credential, transport, limits, false,
+        )
+        .await;
+    }
     if caps.agent_conversation {
         return connect_audio_conversation(
             snapshot,
@@ -53,16 +86,7 @@ pub async fn connect_isolated_audio_in(
         )
         .await;
     }
-    let descriptor = caps
-        .model(
-            crate::audio::AudioOperation::NativeRealtime,
-            config.model.as_deref(),
-        )
-        .map_err(|_| invalid("unsupported standalone model"))?;
-    let model = descriptor
-        .id
-        .clone()
-        .ok_or_else(|| invalid("missing model"))?;
+    let model = model_id.to_owned();
     let capabilities = caps
         .native_realtime_contract
         .ok_or_else(|| invalid("unsupported voice service"))?;
@@ -215,4 +239,83 @@ pub fn isolated_events(
             )
         })
         .collect())
+}
+
+/// Grok's server VAD owns interruptions in duplex mode. Push-to-talk uses manual turns.
+pub async fn connect_grok_audio(
+    snapshot: &ClientSnapshot,
+    route: &AudioRoute,
+    config: AudioRealtimeConfig,
+    credential: Secret<String>,
+    transport: Arc<dyn RealtimeTransport>,
+    limits: RealtimeLimits,
+    duplex: bool,
+) -> Result<ConnectedAudioConversation, RealtimeError> {
+    use crate::providers::xai::realtime::{XaiRealtimeConfig, XaiTurnDetection};
+    let caps = snapshot
+        .audio()
+        .capabilities(route)
+        .map_err(|_| invalid("unavailable Grok profile"))?;
+    if caps.provider_id != "xai" || config.instructions.is_some() {
+        return Err(invalid("invalid standalone Grok scope"));
+    }
+    let descriptor = caps
+        .model(
+            crate::audio::AudioOperation::NativeRealtime,
+            config.model.as_deref(),
+        )
+        .map_err(|_| invalid("unsupported Grok model"))?;
+    let model = descriptor
+        .id
+        .clone()
+        .ok_or_else(|| invalid("missing Grok model"))?;
+    if config
+        .voice
+        .as_ref()
+        .is_some_and(|v| !descriptor.voices.iter().any(|known| &known.id == v))
+    {
+        return Err(invalid("unknown Grok voice"));
+    }
+    let client = snapshot
+        .provider::<crate::providers::XaiClient>(&route.profile_name)
+        .map_err(|_| invalid("invalid Grok profile"))?;
+    let request = authenticated_request(
+        "https://api.grok.com/v1",
+        "realtime",
+        &model,
+        "Authorization",
+        credential,
+        limits,
+    )?;
+    let options = XaiRealtimeConfig {
+        model: model.clone(),
+        credential_scope: route.account_scope.clone(),
+        voice: config.voice.or_else(|| descriptor.default_voice.clone()),
+        turn_detection: if duplex {
+            XaiTurnDetection::ServerVad
+        } else {
+            XaiTurnDetection::Manual
+        },
+        input_transcription: true,
+        ..Default::default()
+    };
+    let (session, driver) = client
+        .connect_realtime(transport, request, options, limits)
+        .await?;
+    let (control, events) = session.into_realtime_parts();
+    Ok(ConnectedAudioConversation {
+        control,
+        events,
+        driver,
+        model,
+        capabilities: caps
+            .native_realtime_contract
+            .ok_or_else(|| invalid("missing Grok voice capabilities"))?,
+        input_format: RealtimeAudioFormat::Pcm16 {
+            sample_rate_hz: 24000,
+        },
+        output_format: RealtimeAudioFormat::Pcm16 {
+            sample_rate_hz: 24000,
+        },
+    })
 }

@@ -204,6 +204,24 @@ pub(crate) fn catalog(
         agent_conversation: false,
         native_realtime_contract: None,
     };
+    // The Codex voice gateway is an account-bound WebRTC service. This login
+    // cannot authorize the public API, transcription, or speech endpoints.
+    if profile.auth == AuthStrategy::ChatGptOAuth
+        && profile.provider_id.as_str() == "openai-chatgpt"
+        && profile.base_url.trim_end_matches('/') == "https://chatgpt.com/backend-api/codex"
+        && profile.protocol == ProtocolFamily::OpenAiResponses
+    {
+        let id = crate::providers::openai::codex_voice::MODEL;
+        c.operations.push(operation(
+            NativeRealtime,
+            vec![model(id, &[Pcm16Le], None, None)],
+            Some(id),
+            false,
+            "openai::codex_voice::connect",
+        ));
+        c.native_realtime_contract = Some(standalone_realtime());
+        return Ok(c);
+    }
     // Restricted OAuth/chat subscriptions are never upgraded into paid API audio.
     if matches!(
         profile.auth,
@@ -283,6 +301,16 @@ pub(crate) fn catalog(
                     false,
                     "OpenAiClient::connect_agent_realtime",
                 ));
+                // GPT-Live uses a different WebSocket protocol and never imports Agent state.
+                let native = c.operations.last_mut().expect("just added Realtime");
+                for id in ["gpt-live-1.2", "gpt-live-1"] {
+                    native.models.push(voices(
+                        model(id, &[Pcm16Le], None, None),
+                        &["marin", "cedar"],
+                        None,
+                        false,
+                    ));
+                }
                 c.native_realtime_contract = Some(crate::realtime::RealtimeCapabilities {
                     history_import: true,
                     tools: true,
@@ -354,7 +382,7 @@ pub(crate) fn catalog(
             ));
         }
         "xai"
-            if host == "api.x.ai"
+            if matches!(host.as_str(), "api.x.ai" | "api.grok.com")
                 && matches!(profile.auth, AuthStrategy::ApiKey | AuthStrategy::Bearer) =>
         {
             c.operations.push(operation(
@@ -389,10 +417,30 @@ pub(crate) fn catalog(
             for (kind, service) in [
                 (LiveAsr, "XaiClient::stt"),
                 (IncrementalSynthesis, "XaiClient::streaming_tts"),
-                (NativeRealtime, "XaiClient::realtime"),
             ] {
                 c.operations
                     .push(operation(kind, vec![], None, false, service));
+            }
+            if url.port().is_none() && matches!(url.path().trim_end_matches('/'), "" | "/v1") {
+                let models = ["grok-voice-latest", "grok-voice-3.0"]
+                    .into_iter()
+                    .map(|id| {
+                        voices(
+                            model(id, &[Pcm16Le], None, None),
+                            &["eve", "ara", "rex", "sal", "leo"],
+                            Some("eve"),
+                            false,
+                        )
+                    })
+                    .collect();
+                c.operations.push(operation(
+                    NativeRealtime,
+                    models,
+                    Some("grok-voice-latest"),
+                    false,
+                    "XaiClient::connect_realtime",
+                ));
+                c.native_realtime_contract = Some(standalone_realtime());
             }
         }
         "google"
@@ -522,6 +570,16 @@ pub(crate) fn catalog(
                 false,
                 "GoogleClient::connect_agent_live",
             ));
+            c.operations
+                .last_mut()
+                .expect("just added Live")
+                .models
+                .push(voices(
+                    model("gemini-live-duplex-1", &[Pcm16Le], None, None),
+                    &["Fola"],
+                    None,
+                    false,
+                ));
             c.native_realtime_contract = Some(crate::realtime::RealtimeCapabilities {
                 history_import: true,
                 tools: true,

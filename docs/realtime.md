@@ -1,5 +1,21 @@
 # Realtime 双向会话
 
+## 原生语音与交互方式
+
+先用 `AudioCapabilities::model(NativeRealtime, requested)` 校验所选模型，再用 `supports_voice_interaction` 检查轮流说话或可打断模式。只有用户未指定模型时才使用当前预设的默认值。`agent_conversation` 表示该预设有支持 Agent 的模型，具体模型还需通过 `supports_agent_audio` 校验。独立会话不载入项目指令、聊天历史或工具。
+
+| 入口 | 模型或账号 | 输入与轮次 |
+|---|---|---|
+| `connect_audio_conversation` | `gpt-realtime-2.1`、`gemini-3.8-live` | 原有 Agent 轮次和工具协议 |
+| `connect_isolated_audio` | [GPT-Live](https://developers.openai.com/api/reference/resources/live/primary-websocket) 的 `gpt-live-1.2`、`gpt-live-1` | 项目 API Key，24 kHz 单声道 PCM16 连续输入 |
+| `connect_isolated_audio` | [Gemini Live Duplex 1](https://aistudio.google.com/docs/live-api/duplex) | `gemini-live-duplex-1` 使用 Live Interactions，16 kHz PCM16 输入。宿主在采集暂停时每 100 到 500 毫秒发送相应长度的零样本，结束时发送 `FinishSession` |
+| `connect_grok_audio` | [Grok Voice](https://docs.grok.com/developers/model-capabilities/audio/speech-to-speech) 的 `grok-voice-latest`、`grok-voice-3.0` | 24 kHz PCM16。可打断时使用服务端 VAD，手动轮次才发送提交命令 |
+| `providers::openai::codex_voice::connect` | 仅 `openai-chatgpt` 对应的 ChatGPT OAuth 工作区登录 | 宿主提供 `VoicePeer`，通过 WebRTC 传输音频，SDK 用同一账号完成一次性通话协商和观察连接 |
+
+以上独立实时会话返回 24 kHz 单声道 PCM16。宿主应等到 `SessionReady` 才开始采集，关闭或断线立即释放设备。连续音频会话允许同时听说，不能按传统问答轮次截断静音或在本地发送 `CommitAudio`。
+
+Codex Voice 是根据 [Codex 本地通话实现](https://github.com/openai/codex/blob/main/codex-rs/tui/src/realtime_call.rs)及其[语音连接协议](https://github.com/openai/codex/blob/main/codex-rs/codex-api/src/endpoint/realtime_call.rs)接入的实验性功能。服务端可能限制客户端、账号与工作区。`ChatGptPlan` 的[公开订阅授权](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)仍不提供音频。连接失败不重放 offer，不切换至付费 API。
+
 `lingxi-llm-client::realtime` 提供与 provider 无关的低延迟双向会话接口。宿主负责运行驱动，并继续管理凭据、工具、音频采集与播放、权限和对话状态。默认不启用网络后端；启用 `realtime-websocket` feature 后可以使用基于 Rustls 的 `HttpTransport`。它要求 Tokio runtime 和 `wss://` endpoint，不会自动重连实时会话。
 
 ```rust,ignore

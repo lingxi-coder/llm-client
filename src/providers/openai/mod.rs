@@ -9,6 +9,7 @@ pub mod chat_audio;
 pub mod chatgpt_plan;
 mod client;
 pub mod codex_search;
+pub mod codex_voice;
 pub mod computer;
 pub mod computer_adapter;
 pub mod containers;

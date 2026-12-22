@@ -96,7 +96,7 @@ Remote 设备间共享图片、附件引用和 provider 文件生命周期的说
 | 语音翻译 | 将音频中的讲话翻译为英文文本 | OpenAI Whisper | [Audio](docs/audio.md) |
 | 语音合成 TTS | 把文本合成为音频字节、流或临时 URL | OpenAI、Gemini、Vertex Gemini、MiniMax、OpenRouter、xAI、Qwen、GLM 大陆；MiniMax 另有异步长文本、普通及双向 WebSocket TTS | [OpenAI](docs/audio.md) · [Gemini](docs/gemini-speech.md) · [Vertex](docs/vertex-speech.md) · [MiniMax](docs/minimax-tts.md) · [Async TTS](docs/minimax-async-tts.md) · [OpenRouter](docs/openrouter-audio.md) · [xAI](docs/xai-audio.md) · [Qwen](docs/qwen-tts.md) · [GLM](docs/glm-cloud-audio.md) |
 | Chat 音频 | 在 Chat 中传入音频并接收原生音频增量 | OpenRouter，按模型输入／输出模态校验 | [Chat Audio](docs/openrouter-chat-audio.md) |
-| 实时双向会话 | 低延迟交换语音、文本和工具事件；应用管理音频设备 | OpenAI Realtime、Gemini Live、xAI Voice、GLM 大陆；内置 WebSocket 后端需启用 realtime-websocket | [OpenAI](docs/realtime.md) · [Gemini](docs/gemini-live.md) · [xAI](docs/xai-realtime.md) · [GLM](docs/glm-realtime.md) |
+| 实时双向会话 | 宿主管理设备和权限，按模型确认交互方式 | OpenAI Realtime、GPT-Live、Codex Voice（实验性）、Gemini Live 和 Duplex、Grok Voice、千问、GLM 大陆 | [会话选择](docs/realtime.md) · [GPT-Live](docs/openai-live.md) · [Gemini](docs/gemini-live.md) · [xAI](docs/xai-realtime.md) · [Qwen](docs/qwen-realtime.md) · [GLM](docs/glm-realtime.md) |
 
 #### 配置与用量
 
