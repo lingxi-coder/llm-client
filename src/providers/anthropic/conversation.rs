@@ -25,6 +25,8 @@ const SUPPORTED_MODELS: &[&str] = &[
     "claude-mythos-5-1",
     "claude-fable-5",
     "claude-mythos-5",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5-5",
     "claude-opus-4-8",
     "claude-opus-5",
@@ -34,6 +36,8 @@ const PER_MESSAGE_EFFORT_MODELS: &[&str] = &[
     "claude-sonnet-5-5",
     "claude-fable-5-1",
     "claude-mythos-5-1",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5-5",
     "claude-opus-5",
 ];

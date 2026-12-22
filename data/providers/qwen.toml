@@ -35,6 +35,26 @@ sources = ["https://www.alibabacloud.com/help/en/model-studio/deep-thinking"]
 modes = ["enabled", "disabled"]
 
 [[model]]
+id = "qwen3.5-omni-flash"
+name = "qwen3.5-omni-flash"
+context_window = 262144
+max_output = 65536
+input_modalities = ["text", "audio"]
+output_modalities = ["text", "audio"]
+tool_call = true
+attachment = true
+
+[[model]]
+id = "qwen3.5-omni-plus"
+name = "qwen3.5-omni-plus"
+context_window = 262144
+max_output = 65536
+input_modalities = ["text", "audio"]
+output_modalities = ["text", "audio"]
+tool_call = true
+attachment = true
+
+[[model]]
 id = "qwen3.8-flash"
 name = "Qwen3.8 Flash"
 context_window = 1048576
@@ -131,23 +151,3 @@ async_generate = true
 async_edit = true
 max_inputs = 3
 max_outputs = 6
-
-[[model]]
-id = "qwen3.5-omni-plus"
-name = "qwen3.5-omni-plus"
-context_window = 262144
-max_output = 65536
-input_modalities = ["text", "audio"]
-output_modalities = ["text", "audio"]
-tool_call = true
-attachment = true
-
-[[model]]
-id = "qwen3.5-omni-flash"
-name = "qwen3.5-omni-flash"
-context_window = 262144
-max_output = 65536
-input_modalities = ["text", "audio"]
-output_modalities = ["text", "audio"]
-tool_call = true
-attachment = true

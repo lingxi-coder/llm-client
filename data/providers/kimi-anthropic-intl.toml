@@ -38,6 +38,7 @@ fast = "unknown"
 sources = ["https://platform.kimi.com/docs/guide/use-reasoning-effort"]
 budget = { support = "unsupported", dynamic = "unsupported" }
 modes = ["enabled", "disabled"]
+
 [[model]]
 id = "kimi-k3"
 application_output_tokens = 131072 # Preserved per-model application policy, not an API default.
@@ -57,3 +58,59 @@ fast = "unknown"
 sources = ["https://platform.kimi.com/docs/guide/use-reasoning-effort"]
 budget = { support = "unsupported", dynamic = "unsupported" }
 effort = { support = "unknown" }
+
+[[model]]
+id = "kimi-k3.1-pro"
+name = "Kimi K3.1 Pro"
+family = "kimi-k3.1"
+context_window = 1048576
+context = { sharedWindow = true }
+application_output_tokens = 131072
+max_output = 1048576
+input_modalities = ["text", "image", "video"]
+output_modalities = ["text"]
+tool_call = true
+reasoning = true
+temperature = false
+attachment = true
+
+[model.features]
+thinking = "supported"
+fast = "unsupported"
+sources = ["https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart"]
+budget = { support = "unsupported", dynamic = "unsupported" }
+modes = ["enabled"]
+effort = { support = "supported", levels = ["low", "high", "max"], default = "max" }
+
+[model.pricing]
+currency = "USD"
+source = "https://platform.kimi.ai/docs/pricing/chat"
+verified_at = "2026-12-22"
+input_per_million = 2
+output_per_million = 10
+cache_read_per_million = 0.2
+cache_write_per_million = 2
+cache_write_1h_per_million = 4
+
+[[model]]
+id = "kimi-k3.1-pro-highspeed"
+name = "Kimi K3.1 Pro Highspeed"
+family = "kimi-k3.1"
+context_window = 1048576
+context = { sharedWindow = true }
+application_output_tokens = 131072
+max_output = 1048576
+input_modalities = ["text", "image", "video"]
+output_modalities = ["text"]
+tool_call = true
+reasoning = true
+temperature = false
+attachment = true
+
+[model.features]
+thinking = "supported"
+fast = "unsupported"
+sources = ["https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart"]
+budget = { support = "unsupported", dynamic = "unsupported" }
+modes = ["enabled"]
+effort = { support = "supported", levels = ["low", "high", "max"], default = "max" }

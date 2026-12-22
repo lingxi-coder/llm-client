@@ -87,6 +87,75 @@ modes = ["enabled", "disabled"]
 effort = { support = "supported", levels = ["none", "low", "high", "max"], default = "high" }
 
 [[model]]
+id = "k3.1-pro"
+name = "Kimi K3.1 Pro"
+family = "kimi-k3.1"
+context_window = 1048576
+context = { sharedWindow = true }
+application_output_tokens = 131072
+max_output = 131072
+input_modalities = ["text", "image", "video"]
+output_modalities = ["text"]
+tool_call = true
+reasoning = true
+temperature = false
+attachment = true
+
+[model.features]
+thinking = "supported"
+fast = "unsupported"
+sources = ["https://www.kimi.com/code/docs/en/kimi-code/models"]
+budget = { support = "unsupported", dynamic = "unsupported" }
+modes = ["enabled"]
+effort = { support = "supported", levels = ["low", "high", "max"], default = "high" }
+
+[[model]]
+id = "k3.1-pro-highspeed"
+name = "Kimi K3.1 Pro Highspeed"
+family = "kimi-k3.1"
+context_window = 1048576
+context = { sharedWindow = true }
+application_output_tokens = 131072
+max_output = 131072
+input_modalities = ["text", "image", "video"]
+output_modalities = ["text"]
+tool_call = true
+reasoning = true
+temperature = false
+attachment = true
+
+[model.features]
+thinking = "supported"
+fast = "unsupported"
+sources = ["https://www.kimi.com/code/docs/en/kimi-code/models"]
+budget = { support = "unsupported", dynamic = "unsupported" }
+modes = ["enabled"]
+effort = { support = "supported", levels = ["low", "high", "max"], default = "high" }
+
+[[model]]
+id = "k3.2-flash"
+name = "Kimi K3.2 Flash"
+family = "kimi-k3.2"
+context_window = 1048576
+context = { sharedWindow = true }
+application_output_tokens = 131072
+max_output = 131072
+input_modalities = ["text", "image", "video"]
+output_modalities = ["text"]
+tool_call = true
+reasoning = true
+temperature = false
+attachment = true
+
+[model.features]
+thinking = "supported"
+fast = "unsupported"
+sources = ["https://www.kimi.com/code/docs/en/kimi-code/models"]
+budget = { support = "unsupported", dynamic = "unsupported" }
+modes = ["enabled"]
+effort = { support = "supported", levels = ["low", "high", "max"], default = "high" }
+
+[[model]]
 id = "kimi-for-coding"
 application_output_tokens = 32768 # Preserved per-model application policy, not an API default.
 name = "Kimi K2.8 Preview"

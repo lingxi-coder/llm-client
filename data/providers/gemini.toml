@@ -1513,7 +1513,7 @@ fast = "unknown"
 sources = ["https://ai.google.dev/gemini-api/docs/changelog#12-18-2026"]
 modes = ["enabled", "adaptive"]
 budget = { support = "unsupported", dynamic = "unsupported" }
-effort = { support = "supported", levels = ["minimal", "low", "medium", "high", "xhigh"] }
+effort = { support = "supported", levels = ["minimal", "low", "medium", "high", "xhigh"], default = "high" }
 
 [[model]]
 id = "gemini-omni-flash-preview"

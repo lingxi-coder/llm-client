@@ -891,4 +891,4 @@ fast = "unknown"
 sources = ["https://aistudio.google.com/docs/openai"]
 modes = ["enabled", "adaptive"]
 budget = { support = "unsupported", dynamic = "unsupported" }
-effort = { support = "supported", levels = ["minimal", "low", "medium", "high", "xhigh"] }
+effort = { support = "supported", levels = ["minimal", "low", "medium", "high", "xhigh"], default = "high" }

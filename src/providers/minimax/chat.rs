@@ -30,13 +30,10 @@ pub(crate) fn validate_chat_video(
     use crate::protocol::{LlmError, ProtocolFamily};
     if context.profile().provider_id.as_str() != "minimax"
         || context.profile().protocol != ProtocolFamily::OpenAiChat
-        || !matches!(
-            context.request_model().to_ascii_lowercase().as_str(),
-            "minimax-m3" | "minimax-m3.1-flash-preview"
-        )
+        || !supports_video(context.request_model())
     {
         return Err(LlmError::UnsupportedCapability {
-            message: "Chat video input requires a documented MiniMax M3 model".into(),
+            message: "Chat video input requires a documented MiniMax video model".into(),
         });
     }
     if media_type.is_some_and(|mime| {
@@ -115,10 +112,7 @@ pub(crate) fn validate_video_file(
     file: &crate::protocol::ProviderFileSource,
 ) -> Result<(), crate::protocol::LlmError> {
     if profile.provider_id.as_str() != "minimax"
-        || !matches!(
-            model.to_ascii_lowercase().as_str(),
-            "minimax-m3" | "minimax-m3.1-flash-preview"
-        )
+        || !supports_video(model)
         || !matches!(
             file.protocol,
             crate::protocol::ProtocolFamily::AnthropicMessages
@@ -127,7 +121,8 @@ pub(crate) fn validate_video_file(
         || file.purpose.as_deref() != Some("video_understanding")
     {
         return Err(crate::protocol::LlmError::UnsupportedCapability {
-            message: "video file references are supported only by MiniMax M3".into(),
+            message: "video file references are supported only by video-capable MiniMax models"
+                .into(),
         });
     }
     Ok(())
@@ -148,4 +143,15 @@ pub(crate) fn video_uri(
     let file = crate::codecs::validate_provider_file(file, context.profile(), context)?;
     validate_video_file(context.profile(), model, file)?;
     Ok(format!("mm_file://{}", file.file_id))
+}
+
+pub(super) fn supports_video(model: &str) -> bool {
+    matches!(
+        model.to_ascii_lowercase().as_str(),
+        "minimax-m3"
+            | "minimax-m3.1-flash-preview"
+            | "minimax-m3.1-flash"
+            | "minimax-m4"
+            | "minimax-m4-highspeed"
+    )
 }

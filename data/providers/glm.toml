@@ -26,6 +26,16 @@ extra = { web_search = "glm", web_search_engine = "search_pro" }
 # rates do not apply to this metered endpoint; leave cost unknown until its
 # USD-equivalent rates are verified.
 [[model]]
+id = "glm-4-voice"
+name = "glm-4-voice"
+context_window = 8192
+max_output = 4096
+input_modalities = ["text", "audio"]
+output_modalities = ["text", "audio"]
+tool_call = false
+attachment = true
+
+[[model]]
 id = "glm-4.7"
 name = "GLM-4.7"
 description = "Flagship GLM model for hybrid reasoning, coding, and agentic engineering"
@@ -64,13 +74,3 @@ route = "primary"
 text_to_image = true
 async_generate = true
 max_outputs = 1
-
-[[model]]
-id = "glm-4-voice"
-name = "glm-4-voice"
-context_window = 8192
-max_output = 4096
-input_modalities = ["text", "audio"]
-output_modalities = ["text", "audio"]
-tool_call = false
-attachment = true

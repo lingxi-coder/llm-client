@@ -11,7 +11,10 @@ pub(crate) fn validate(
     let p = context.profile();
     if p.provider_id.as_str() != "kimi"
         || p.protocol != ProtocolFamily::OpenAiChat
-        || context.request_model() != "kimi-k3"
+        || !matches!(
+            context.request_model(),
+            "kimi-k3.1-pro" | "kimi-k3.1-pro-highspeed" | "kimi-k3"
+        )
     {
         return Ok(());
     }

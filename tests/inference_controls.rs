@@ -1044,3 +1044,43 @@ async fn failover_revalidates_fast_before_contacting_an_unsupported_connection()
     ));
     assert_eq!(http.seen.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn december_models_encode_effort_and_reject_disabling_required_thinking() {
+    for (name, model, field) in [
+        (
+            "gemini",
+            "gemini-helium",
+            "/generationConfig/thinkingConfig/thinkingLevel",
+        ),
+        ("minimax", "MiniMax-M4", "/output_config/effort"),
+        ("minimax-chat", "MiniMax-M4-Highspeed", "/reasoning_effort"),
+        (
+            "minimax-responses",
+            "MiniMax-M3.1-Flash",
+            "/reasoning/effort",
+        ),
+        ("kimi", "kimi-k3.1-pro", "/reasoning_effort"),
+        ("kimi-intl", "kimi-k3.1-pro-highspeed", "/reasoning_effort"),
+        ("kimi-code", "k3.2-flash", "/reasoning_effort"),
+        ("kimi-code-anthropic", "k3.1-pro", "/output_config/effort"),
+        (
+            "kimi-code-responses",
+            "k3.1-pro-highspeed",
+            "/reasoning/effort",
+        ),
+        ("anthropic", "claude-sonnet-5-6", "/output_config/effort"),
+        ("anthropic", "claude-opus-5-6", "/output_config/effort"),
+    ] {
+        let p = preset(name);
+        assert!(p.models.iter().any(|m| m.request_model == model));
+        let req = request(model, json!({"effort":"high"}), Value::Null);
+        assert_eq!(
+            body(&p, &req).pointer(field),
+            Some(&json!("high")),
+            "{name}"
+        );
+        let disabled = request(model, json!({"mode":"disabled"}), Value::Null);
+        assert!(encode(&p, &disabled).is_err(), "{name}: {model}");
+    }
+}

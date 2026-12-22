@@ -430,6 +430,50 @@ effort = { support = "unsupported" }
 sources = ["https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk"]
 
 [[model]]
+id = "claude-opus-5-6"
+name = "Claude Opus 5.6"
+description = "Claude Opus 5.6 is Anthropic's model for long-running agentic coding and knowledge work."
+release_date = "2026-12-21"
+context_window = 1000000
+context = { sharedWindow = true }
+max_output = 128000
+input_modalities = ["text", "image", "file"]
+output_modalities = ["text"]
+tool_call = true
+reasoning = true
+structured_output = true
+temperature = false
+attachment = true
+
+[model.pricing]
+input_per_million = 4
+output_per_million = 20
+cache_read_per_million = 0.2
+cache_write_per_million = 5
+cache_write_1h_per_million = 8
+source = "https://platform.claude.com/docs/en/models/opus-5-6/overview"
+verified_at = "2026-12-22"
+
+[model.pricing.batch]
+input_per_million = 2
+output_per_million = 10
+cache_read_per_million = 0.1
+cache_write_per_million = 2.5
+
+[[model.pricing.rules]]
+service_tier = "fast"
+multiplier = { factor = 2, buckets = ["input", "output", "cache_read", "cache_write"] }
+source = "https://platform.claude.com/docs/en/models/opus-5-6/overview"
+verified_at = "2026-12-22"
+
+[model.features]
+thinking = "unsupported"
+fast = "unsupported"
+budget = { support = "unsupported", dynamic = "unsupported" }
+effort = { support = "unsupported" }
+sources = ["https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk"]
+
+[[model]]
 id = "claude-sonnet-4-5-20250929"
 aliases = ["claude-sonnet-4-5"]
 name = "Claude Sonnet 4.5"
@@ -534,6 +578,44 @@ cache_write_1h_per_million = 4
 input_per_million = 1
 output_per_million = 5
 cache_read_per_million = 0.09999999999999999
+cache_write_per_million = 1.25
+
+[model.features]
+thinking = "unsupported"
+fast = "unsupported"
+budget = { support = "unsupported", dynamic = "unsupported" }
+effort = { support = "unsupported" }
+sources = ["https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk"]
+
+[[model]]
+id = "claude-sonnet-5-6"
+name = "Claude Sonnet 5.6"
+description = "Claude Sonnet 5.6 is Anthropic's model for long-running agentic coding and knowledge work."
+release_date = "2026-12-21"
+context_window = 1000000
+context = { sharedWindow = true }
+max_output = 128000
+input_modalities = ["text", "image", "file"]
+output_modalities = ["text"]
+tool_call = true
+reasoning = true
+structured_output = true
+temperature = false
+attachment = true
+
+[model.pricing]
+input_per_million = 2
+output_per_million = 10
+cache_read_per_million = 0.1
+cache_write_per_million = 2.5
+cache_write_1h_per_million = 4
+source = "https://platform.claude.com/docs/en/models/sonnet-5-6/overview"
+verified_at = "2026-12-22"
+
+[model.pricing.batch]
+input_per_million = 1
+output_per_million = 5
+cache_read_per_million = 0.05
 cache_write_per_million = 1.25
 
 [model.features]

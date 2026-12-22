@@ -39,6 +39,7 @@ fn first_party(url: &str) -> bool {
             "help.aliyun.com"
             | "www.alibabacloud.com"
             | "api-docs.deepseek.com"
+            | "www.kimi.com"
             | "platform.kimi.com"
             | "platform.kimi.ai"
             | "platform.moonshot.cn"
@@ -418,7 +419,7 @@ fn independent_services_and_image_catalog_rows_have_complete_unique_keys() {
 #[test]
 fn minimax_voice_operations_are_scoped_and_documented_for_both_regions() {
     let matrix = matrix();
-    assert_eq!(matrix["evidence_date"], "2026-09-27");
+    assert_eq!(matrix["evidence_date"], "2026-12-22");
     assert_eq!(matrix["live_validation"], "not_run");
     assert_eq!(
         matrix["sources"]["minimax.messages.intl"]["evidence_date"],
@@ -661,7 +662,7 @@ fn minimax_streaming_and_bidi_tts_routes_are_separate_and_region_scoped() {
 #[test]
 fn qwen_beijing_rag_service_operations_have_endpoint_evidence_only() {
     let matrix = matrix();
-    assert_eq!(matrix["evidence_date"], "2026-09-27");
+    assert_eq!(matrix["evidence_date"], "2026-12-22");
     assert_eq!(matrix["services"].as_array().unwrap().len(), 606);
     assert_eq!(matrix["sources"]["qwen.rag"]["evidence_date"], "2026-09-25");
 

@@ -297,9 +297,11 @@ pub(crate) fn validate(
             return Err(reject("the requested per-message effort"));
         }
         if thinking.mode == Some(ThinkingMode::Disabled)
-            && (model == "claude-opus-5-5"
-                || (model == "claude-opus-5"
-                    && matches!(effort, ReasoningEffort::XHigh | ReasoningEffort::Max)))
+            && (matches!(
+                model,
+                "claude-opus-5-5" | "claude-opus-5-6" | "claude-sonnet-5-6"
+            ) || (model == "claude-opus-5"
+                && matches!(effort, ReasoningEffort::XHigh | ReasoningEffort::Max)))
         {
             return Err(invalid(
                 "the active Anthropic message effort requires thinking on this model",

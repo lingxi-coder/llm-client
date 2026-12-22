@@ -130,10 +130,8 @@ pub(crate) fn model_reference(
     if matches!(
         profile.protocol,
         ProtocolFamily::AnthropicMessages | ProtocolFamily::OpenAiChat
-    ) && matches!(
-        model.to_ascii_lowercase().as_str(),
-        "minimax-m3" | "minimax-m3.1-flash-preview"
-    ) && media_type.starts_with("video/")
+    ) && super::chat::supports_video(model)
+        && media_type.starts_with("video/")
     {
         ModelFileReference::FileUri
     } else {

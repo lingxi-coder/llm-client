@@ -12,6 +12,8 @@ const CLAUDE_API_MODELS_AND_ALIASES: &[&str] = &[
     "claude-mythos-5-1",
     "claude-fable-5",
     "claude-mythos-5",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5-5",
     "claude-opus-5",
     "claude-opus-4-8",
@@ -34,6 +36,8 @@ const VERTEX_MODELS: &[&str] = &[
     "claude-mythos-5-1",
     "claude-fable-5",
     "claude-mythos-5",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5-5",
     "claude-opus-5",
     "claude-opus-4-8",
@@ -52,6 +56,8 @@ const FOUNDRY_ANTHROPIC_MODELS: &[&str] = &[
     "claude-mythos-5-1",
     "claude-fable-5",
     "claude-mythos-5",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5-5",
     "claude-opus-5",
     "claude-opus-4-8",
@@ -64,6 +70,8 @@ const FOUNDRY_ANTHROPIC_MODELS: &[&str] = &[
 ];
 
 const FOUNDRY_AZURE_MODELS: &[&str] = &[
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5-5",
     "claude-opus-5",
     "claude-opus-4-8",
