@@ -112,6 +112,7 @@ effort = { support = "supported", levels = ["low", "medium", "high", "xhigh", "m
 
 [[model]]
 id = "claude-fable-5-2"
+application_output_tokens = 128000
 name = "Claude Fable 5.2"
 description = "Claude model for demanding reasoning and long-running agentic work."
 release_date = "2026-11-09"
@@ -530,6 +531,7 @@ effort = { support = "supported", levels = ["low", "medium", "high", "xhigh", "m
 
 [[model]]
 id = "claude-opus-5-6"
+application_output_tokens = 128000
 name = "Claude Opus 5.6"
 description = "Claude Opus 5.6 is Anthropic's model for long-running agentic coding and knowledge work."
 release_date = "2026-12-21"
@@ -700,6 +702,7 @@ effort = { support = "supported", levels = ["low", "medium", "high", "xhigh", "m
 
 [[model]]
 id = "claude-sonnet-5-6"
+application_output_tokens = 128000
 name = "Claude Sonnet 5.6"
 description = "Claude Sonnet 5.6 is Anthropic's model for long-running agentic coding and knowledge work."
 release_date = "2026-12-21"

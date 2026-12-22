@@ -502,3 +502,23 @@ fn recovery_of_custom_provider_requires_observed_budget_not_a_guessed_default() 
         None
     );
 }
+
+#[test]
+fn claude_56_messages_have_a_budget_even_without_an_explicit_limit() {
+    use lingxi_llm_client::client::{claude_application_output_default, resolve_output_budget};
+    let profile = lingxi_llm_client::presets::builtin()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.profile_name == "anthropic")
+        .unwrap();
+    for id in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+        assert_eq!(claude_application_output_default(id), Some(128_000));
+        let budget = resolve_output_budget(&profile, id, None).unwrap();
+        assert_eq!(budget.value, Some(128_000));
+        assert_eq!(budget.maximum, Some(128_000));
+        assert_eq!(
+            resolve_output_budget(&profile, id, Some(4096)).unwrap().value,
+            Some(4096)
+        );
+    }
+}

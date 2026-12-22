@@ -63,6 +63,7 @@ sources = ["https://www.alibabacloud.com/help/en/model-studio/anthropic-api-mess
 
 [[model]]
 id = "qwen4-max"
+application_output_tokens = 131072
 name = "Qwen4 Max"
 description = "Qwen flagship model for multimodal understanding, reasoning, and tool use."
 release_date = "2026-11-16"

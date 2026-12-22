@@ -48,8 +48,11 @@ pub fn claude_application_output_default(model: &str) -> Option<u32> {
     let m = model.to_ascii_lowercase().replace('.', "-");
     let (_, tail) = m.split_once("claude-")?;
     for (family, value) in [
+        ("sonnet-5-6", 128_000),
+        ("opus-5-6", 128_000),
         ("sonnet-5-5", 128_000),
         ("haiku-5-5", 128_000),
+        ("fable-5-2", 128_000),
         ("fable-5-1", 128_000),
         ("fable-5", 128_000),
         ("mythos-5-1", 128_000),
