@@ -285,6 +285,11 @@ impl Transport for NoHttp {
 
 #[tokio::test]
 async fn fixed_snapshot_preserves_route_price_and_token_estimate_after_updates_and_removal() {
+    // The deadline guards configuration updates. Load the GPT-5 tokenizer's
+    // vocabulary first so a cold debug build cannot exhaust it synchronously.
+    #[cfg(feature = "tokenizer-openai")]
+    let _ = tiktoken_rs::o200k_base_singleton();
+
     tokio::time::timeout(DEADLINE, async {
         let mut original = profile("priced", "https://priced.test/v1");
         original.models[0].pricing = Some(TokenPricing {
