@@ -287,10 +287,8 @@ fn tools_are_wrapped_in_function_declarations() {
         extra: lingxi_llm_client::protocol::JsonPayload::default(),
         name: "read".to_owned(),
         description: lingxi_llm_client::protocol::JsonPayload::string("read a file"),
-        input_schema: lingxi_llm_client::protocol::JsonPayload::from_generated_value(
-            &schema,
-        )
-        .expect("schema fixture is valid JSON"),
+        input_schema: lingxi_llm_client::protocol::JsonPayload::from_generated_value(&schema)
+            .expect("schema fixture is valid JSON"),
         strict: false,
         defer_loading: false,
         native_options: Vec::new(),

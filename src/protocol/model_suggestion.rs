@@ -36,7 +36,7 @@ impl NativeModelSuggestionFacts {
     }
 }
 
-/// Static `go(provider)` seed values for Native's 20 model-config rows.
+/// Static `go(provider)` seed values for Native's model-config rows.
 ///
 /// Missing route IDs use the first non-null provider row in Native `Yl`/`Ho`
 /// order. If no row exists for a provider, that catalog entry uses its
@@ -193,9 +193,18 @@ mod tests {
 
     #[test]
     fn static_provider_seed_contains_only_native_model_config_rows_and_exact_ids() {
-        for provider in [NativeModelProvider::Bedrock, NativeModelProvider::Foundry] {
+        for (provider, prefix) in [
+            (NativeModelProvider::Bedrock, "global.anthropic."),
+            (NativeModelProvider::Foundry, ""),
+        ] {
             let defaults = native_static_model_suggestion_defaults(provider);
-            assert_eq!(defaults.len(), 20);
+            assert_eq!(defaults.len(), 22);
+            for id in ["claude-sonnet-5-6", "claude-opus-5-6"] {
+                assert_eq!(
+                    defaults.get(id).and_then(|payload| payload.string_at("")),
+                    Some(format!("{prefix}{id}"))
+                );
+            }
             assert!(!defaults.contains_key("claude-mythos-5"));
             assert!(!defaults.contains_key("claude-mythos-5-1"));
         }
