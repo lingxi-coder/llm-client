@@ -195,19 +195,29 @@ fn http(status: u16, body: Value) -> HttpResponse {
 }
 
 #[test]
-fn exact_latest_tool_is_available_for_every_current_first_party_catalog_model() {
+fn latest_tool_requires_documented_support_for_each_first_party_catalog_model() {
     let profiles = lingxi_llm_client::presets::builtin().unwrap();
     let profile = profiles
         .iter()
         .find(|profile| profile.provider_id.as_str() == "anthropic")
         .unwrap();
     assert!(profile.models.len() >= 12);
+    let mut rejected = Vec::new();
     for model in &profile.models {
         let mut request = request();
         request.model = model.request_model.clone();
         let context = CodecContext::for_model(profile, model, RequestMode::Complete);
-        let wire = AnthropicMessagesCodec
-            .encode_request(EncodeRequest::new(&request), &context)
+        let encoded = AnthropicMessagesCodec.encode_request(EncodeRequest::new(&request), &context);
+        // A catalog entry alone does not establish support for hosted tools.
+        if model.request_model == "claude-fable-5-2" {
+            assert!(matches!(
+                encoded,
+                Err(LlmError::UnsupportedCapability { .. })
+            ));
+            rejected.push(model.request_model.as_str());
+            continue;
+        }
+        let wire = encoded
             .unwrap_or_else(|error| panic!("catalog model {}: {error}", model.request_model));
         let body: Value = serde_json::from_slice(&wire.body).unwrap();
         assert_eq!(
@@ -222,6 +232,7 @@ fn exact_latest_tool_is_available_for_every_current_first_party_catalog_model() 
             .any(|(name, value)| name.eq_ignore_ascii_case("anthropic-beta")
                 && value.contains("code-execution")));
     }
+    assert_eq!(rejected, ["claude-fable-5-2"]);
 }
 
 #[test]

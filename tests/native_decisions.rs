@@ -190,17 +190,18 @@ async fn native_image_bodies_and_typesafe_header_scope_are_preserved() {
         )
         .await
         .unwrap();
-    let calls = openai.calls.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(
-        calls[0].body.as_ref(),
-        br#"{"model":"m","input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,YQ=="},{"type":"input_json","data":{"assets":{"nested":"evidence"}}}]}],"questions":[{"type":"predicate","name":"q"}]}"#
-    );
-    assert!(!calls[0]
-        .headers
-        .iter()
-        .any(|(name, _)| name.eq_ignore_ascii_case("TypeSafe-Danger-Zone-Images")));
-    drop(calls);
+    {
+        let calls = openai.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0].body.as_ref(),
+            br#"{"model":"m","input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,YQ=="},{"type":"input_json","data":{"assets":{"nested":"evidence"}}}]}],"questions":[{"type":"predicate","name":"q"}]}"#
+        );
+        assert!(!calls[0]
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("TypeSafe-Danger-Zone-Images")));
+    }
 
     let typesafe = Mock {
         calls: Mutex::new(vec![]),
