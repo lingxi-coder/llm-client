@@ -62,6 +62,36 @@ fn has_beta(headers: &[(String, String)], beta: &str) -> bool {
         .any(|(n, v)| n.eq_ignore_ascii_case("anthropic-beta") && v.split(',').any(|t| t == beta))
 }
 #[test]
+fn first_party_text_announcements_do_not_grant_other_controls() {
+    use lingxi_llm_client::providers::anthropic::supports_system_text;
+    let mut plain = req();
+    plain.max_tokens = Some(256);
+    plain
+        .messages
+        .push(ConversationMessage::system_text("A\n\nB"));
+    for model in [
+        "claude-haiku-5-5",
+        "claude-sonnet-5",
+        "claude-fable-5-2",
+        "claude-mythos-5-2",
+    ] {
+        assert!(supports_system_text(model));
+        let (body, _) = encode(&plain, &profile(), model).unwrap();
+        assert_eq!(body["messages"][1]["role"], "system");
+        assert_eq!(body["messages"][1]["content"][0]["text"], "A\n\nB");
+        let mut controlled = plain.clone();
+        controlled.messages[1] = scoped();
+        assert!(encode(&controlled, &profile(), model).is_err());
+        controlled.messages[1] = effort(AnthropicMessageEffort::High);
+        assert!(encode(&controlled, &profile(), model).is_err());
+        assert!(!supports_system_text(&format!("{model}-other")));
+        assert!(encode(&plain, &profile(), &format!("{model}-other")).is_err());
+    }
+    assert!(supports_system_text(MODEL));
+    assert!(!supports_system_text("claude-sonnet-4-6"));
+}
+
+#[test]
 fn native_server_classifier_context_is_source_preserving_and_main_route_scoped() {
     let selected_profile = profile();
     let admission = NativeAnthropicEndpointAdmission::selected_first_party_messages_endpoint(

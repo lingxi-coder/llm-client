@@ -32,6 +32,20 @@ const SUPPORTED_MODELS: &[&str] = &[
     "claude-opus-5",
 ];
 
+// 2.1.358 also sends a text announcement after the initial user turn on
+// these first-party routes. That observation does not imply tool changes,
+// per-message controls, or support on Vertex.
+const TEXT_ANNOUNCEMENT_MODELS: &[&str] = &[
+    "claude-haiku-5-5",
+    "claude-sonnet-5",
+    "claude-fable-5-2",
+    "claude-mythos-5-2",
+];
+
+pub(super) fn supports_system_text(model: &str) -> bool {
+    SUPPORTED_MODELS.contains(&model) || TEXT_ANNOUNCEMENT_MODELS.contains(&model)
+}
+
 const PER_MESSAGE_EFFORT_MODELS: &[&str] = &[
     "claude-sonnet-5-5",
     "claude-fable-5-1",
@@ -1290,6 +1304,12 @@ pub(crate) fn validate(request: &ChatRequest, context: &CodecContext) -> Result<
     if !only_per_message_effort
         && (contains_system || contains_changes)
         && !context.model_identity_matches_any(SUPPORTED_MODELS)
+        && !(is_first_party_profile(profile)
+            && context.model_identity_matches_any(TEXT_ANNOUNCEMENT_MODELS)
+            && !contains_changes
+            && request.messages.iter().all(|message| {
+                message.role != MessageRole::System || message.native_options.is_empty()
+            }))
     {
         return Err(unsupported(format!(
             "Anthropic mid-conversation system messages and tool changes are not documented for model {:?}",

@@ -194,13 +194,14 @@ fn plain_and_consecutive_system_messages_preserve_role_and_prefix() {
 fn unsupported_model_gateway_and_invalid_placement_are_rejected() {
     let mut req = request();
     req.messages.push(system(vec![text("Reminder")]));
-    for model in ["claude-sonnet-5", "claude-opus-4-6", "claude-opus-5-50"] {
+    for model in ["claude-sonnet-4-6", "claude-opus-4-6", "claude-opus-5-50"] {
         assert!(encode(&req, &profile(), model).is_err(), "{model}");
     }
     let mut gateway = profile();
     gateway.provider_id = "gateway".into();
     gateway.base_url = "https://gateway.example.test".into();
     assert!(encode(&req, &gateway, MODEL).is_err());
+    assert!(encode(&req, &gateway, "claude-sonnet-5").is_err());
     req.messages
         .push(ConversationMessage::user_text("Another user"));
     assert!(encode(&req, &profile(), MODEL).is_err());
@@ -224,6 +225,15 @@ fn inline_definition_update_removal_and_reference_keep_wire_content() {
         .push(system(blocks.iter().cloned().map(native).collect()));
     let (body, headers) = encode(&req, &profile(), MODEL).unwrap();
     assert_eq!(body["messages"][1]["content"], json!(blocks));
+    req.max_tokens = Some(4096);
+    for text_only in [
+        "claude-haiku-5-5",
+        "claude-sonnet-5",
+        "claude-fable-5-2",
+        "claude-mythos-5-2",
+    ] {
+        assert!(encode(&req, &profile(), text_only).is_err(), "{text_only}");
+    }
     assert!(headers
         .iter()
         .any(|(n, v)| n.eq_ignore_ascii_case("anthropic-beta")

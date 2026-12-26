@@ -30,6 +30,12 @@ pub fn supports_per_message_effort(model: &str) -> bool {
     conversation::supports_per_message_effort_model(model)
 }
 
+/// Exact first-party Messages model IDs accepting text-only system announcements.
+#[must_use]
+pub fn supports_system_text(model: &str) -> bool {
+    conversation::supports_system_text(model)
+}
+
 pub mod native;
 pub(crate) mod search;
 pub(crate) mod structured;
