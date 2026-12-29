@@ -18,6 +18,7 @@ const MAX_EVENT_BYTES: usize = 8 * 1024 * 1024;
 pub struct SseFrameSplitter {
     buffer: Vec<u8>,
     skip_lf: bool,
+    seen_event: bool,
 }
 
 impl SseFrameSplitter {
@@ -52,9 +53,10 @@ impl SseFrameSplitter {
                 self.buffer.push(byte);
             }
             if self.buffer.ends_with(b"\n\n") {
-                if let Some(frame) = parse_event(&self.buffer[..self.buffer.len() - 1]) {
+                if let Some(frame) = parse_event(&self.buffer, !self.seen_event) {
                     frames.push(frame);
                 }
+                self.seen_event = true;
                 self.buffer.clear();
             } else if self.buffer.len() > MAX_EVENT_BYTES {
                 self.buffer.clear();
@@ -74,11 +76,18 @@ impl SseFrameSplitter {
     pub fn finish(&mut self) -> Result<Option<Vec<u8>>, LlmError> {
         self.skip_lf = false;
         let event = std::mem::take(&mut self.buffer);
-        Ok(parse_event(&event))
+        Ok(parse_event(&event, !std::mem::take(&mut self.seen_event)))
     }
 }
 
-fn parse_event(event: &[u8]) -> Option<Vec<u8>> {
+fn parse_event(event: &[u8], first: bool) -> Option<Vec<u8>> {
+    // Handle the stream's optional UTF-8 BOM after buffering, since a
+    // transport chunk boundary may split the three bytes.
+    let event = if first {
+        event.strip_prefix(b"\xef\xbb\xbf").unwrap_or(event)
+    } else {
+        event
+    };
     let mut data = Vec::new();
     let mut has_data = false;
     for line in event.split(|byte| *byte == b'\n') {
@@ -112,6 +121,21 @@ mod tests {
             .into_iter()
             .map(|f| String::from_utf8(f).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn strips_exactly_one_leading_bom_even_across_transport_chunks() {
+        let bytes = b"\xef\xbb\xbfdata: first\n\n\xef\xbb\xbfdata: ignored\n\ndata: last";
+        for split in 0..=bytes.len() {
+            let mut s = SseFrameSplitter::new();
+            let mut frames = s.push(&bytes[..split]).unwrap();
+            frames.extend(s.push(&bytes[split..]).unwrap());
+            frames.extend(s.finish().unwrap());
+            assert_eq!(text(frames), vec!["first", "last"], "split {split}");
+        }
+        let mut s = SseFrameSplitter::new();
+        assert!(s.push(b"\xef\xbb\xbfdata: first").unwrap().is_empty());
+        assert_eq!(s.finish().unwrap().unwrap(), b"first");
     }
 
     #[test]

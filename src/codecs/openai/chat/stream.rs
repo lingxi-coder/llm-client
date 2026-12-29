@@ -133,14 +133,6 @@ impl EventDecoder for OpenAiStreamDecoder {
         }
         let root = response_json.value.clone();
 
-        if let Some(u) = root.get("usage").filter(|v| !v.is_null()) {
-            self.usage_raw = Some(decode::normalize_usage(
-                u,
-                self.separate_reasoning,
-                self.qwen_cache,
-            ));
-        }
-
         self.inference.observe(&root, &mut out);
         if !self.started {
             self.started = true;
@@ -413,15 +405,24 @@ impl OpenAiStreamDecoder {
         let Some(slot) = self.tools.iter_mut().find(|t| t.wire_index == wire_index) else {
             return Ok(());
         };
-        // Later fragments may still be the first to carry the id or the name.
-        if let Some(id) = id {
+        // A later fragment may fill a missing identity but it cannot redirect
+        // arguments to a different tool on the same wire index.
+        if let Some(id) = id.filter(|id| !id.is_empty()) {
             if slot.id.as_str().is_empty() {
                 slot.id = ToolUseId::new(id);
+            } else if slot.id.as_str() != id {
+                return Err(LlmError::InvalidRequest {
+                    message: "Chat tool call id changed between fragments".into(),
+                });
             }
         }
-        if let Some(name) = name {
+        if let Some(name) = name.filter(|name| !name.is_empty()) {
             if slot.name.is_empty() {
                 slot.name = name.to_owned();
+            } else if slot.name != name {
+                return Err(LlmError::InvalidRequest {
+                    message: "Chat tool call name changed between fragments".into(),
+                });
             }
         }
         let fragment = function
@@ -566,6 +567,45 @@ fn display_reasoning_details(payload: &JsonPayload, pointer: &str) -> String {
         }
     }
     text
+}
+
+#[cfg(test)]
+mod tool_stream_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn conflicting_tool_identity_cannot_append_to_an_existing_call() {
+        for (id, name) in [("other", "read"), ("call", "write")] {
+            let mut decoder = OpenAiStreamDecoder::default();
+            decoder.decode_frame(
+                br#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call","function":{"name":"read","arguments":""}}]}}]}"#,
+            ).unwrap();
+            let next = json!({"choices":[{"delta":{"tool_calls":[{
+                "index":0,"id":id,"function":{"name":name,"arguments":"{}"}
+            }]}}]});
+            assert!(matches!(
+                decoder.decode_frame(&serde_json::to_vec(&next).unwrap()),
+                Err(LlmError::InvalidRequest { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn late_and_repeated_tool_identity_still_share_a_block() {
+        let mut decoder = OpenAiStreamDecoder::default();
+        for (id, name, arguments) in [("", "", ""), ("call", "read", "{"), ("call", "read", "}")] {
+            let next = json!({"choices":[{"delta":{"tool_calls":[{
+                "index":2,"id":id,"function":{"name":name,"arguments":arguments}
+            }]}}]});
+            let events = decoder
+                .decode_frame(&serde_json::to_vec(&next).unwrap())
+                .unwrap();
+            assert!(matches!(events.last(), Some(StreamEvent::ToolCallDelta {
+                block: 0, id: observed, name: observed_name, ..
+            }) if observed.as_str() == id && observed_name == name));
+        }
+    }
 }
 
 #[cfg(test)]

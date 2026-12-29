@@ -331,6 +331,13 @@ impl EventDecoder for ResponsesStreamDecoder {
             }
             Some("response.output_item.done") => {
                 let item = &root["item"];
+                if item["type"] != "function_call"
+                    && self.calls.iter().any(|call| call.index == index(&root))
+                {
+                    return Err(LlmError::InvalidRequest {
+                        message: "function call type changed before output_item.done".into(),
+                    });
+                }
                 if item["type"] == "function_call" {
                     let call = self
                         .calls
@@ -474,6 +481,12 @@ impl EventDecoder for ResponsesStreamDecoder {
                     }
                 }
                 if item.get("type").and_then(Value::as_str) == Some("function_call") {
+                    if self.calls.iter().any(|call| call.index == index(&root)) {
+                        return Err(LlmError::InvalidRequest {
+                            message: "Responses stream repeated a function call output index"
+                                .into(),
+                        });
+                    }
                     self.saw_tool_call = true;
                     let id = ToolUseId::new(
                         item.get("call_id")
@@ -586,6 +599,18 @@ impl EventDecoder for ResponsesStreamDecoder {
                     .raw_source_at("/response")
                     .and_then(|source| JsonPayload::parse(&source).ok());
                 let completed_event = root["type"] == "response.completed";
+                if let (Some(created), Some(terminal)) = (
+                    self.created_response_id.as_ref(),
+                    response.get("id").and_then(Value::as_str),
+                ) {
+                    if created.as_str() != terminal {
+                        return Err(LlmError::InvalidRequest {
+                            message:
+                                "Responses terminal response ID does not match response.created"
+                                    .into(),
+                        });
+                    }
+                }
                 if self.chatgpt_plan && root["type"] == "response.incomplete" {
                     return Err(LlmError::ProviderResponse {
                         status: self.http_status.unwrap_or(200),
@@ -617,6 +642,9 @@ impl EventDecoder for ResponsesStreamDecoder {
                     });
                 }
                 if let Some(items) = output {
+                    if completed_event {
+                        self.validate_streamed_function_calls(items)?;
+                    }
                     // Some gateways publish only the final argument snapshot.
                     // Reconcile it once; never concatenate an added snapshot
                     // with the subsequent delta stream.
@@ -896,24 +924,15 @@ impl ResponsesStreamDecoder {
                 }
             }
         }
-        if completed_response && !calls.is_empty() {
-            self.validate_streamed_function_calls(items, response_source)?;
-        }
         Ok(calls)
     }
 
-    fn validate_streamed_function_calls(
-        &self,
-        items: &[Value],
-        response_source: Option<&JsonPayload>,
-    ) -> Result<(), LlmError> {
+    /// All completed batches must agree with the streamed identities before
+    /// finalize_function_arguments reconciles the exact argument snapshots.
+    fn validate_streamed_function_calls(&self, items: &[Value]) -> Result<(), LlmError> {
         let mut observed_indices = BTreeSet::new();
         for call in &self.calls {
-            if !observed_indices.insert(call.index) {
-                return Err(LlmError::InvalidRequest {
-                    message: "Responses stream repeated a function call output index".into(),
-                });
-            }
+            observed_indices.insert(call.index);
             let Some(item) = items.get(call.index) else {
                 return Err(LlmError::InvalidRequest {
                     message: "Responses stream function call is missing from terminal output"
@@ -926,32 +945,6 @@ impl ResponsesStreamDecoder {
             {
                 return Err(LlmError::InvalidRequest {
                     message: "Responses stream function call identity changed before completion"
-                        .into(),
-                });
-            }
-            let streamed_fragment = if call.arguments.is_empty() {
-                JsonPayloadFragment::from_text("{}")
-            } else {
-                JsonPayloadFragment::from_utf16_code_units(call.arguments.clone())
-            };
-            let streamed_arguments =
-                JsonPayload::parse_fragments([&streamed_fragment]).map_err(|_| {
-                    LlmError::InvalidRequest {
-                        message: "Responses stream function call arguments are malformed".into(),
-                    }
-                })?;
-            let response_source = response_source.ok_or_else(|| LlmError::InvalidRequest {
-                message: "Responses terminal source was not retained".into(),
-            })?;
-            let terminal_arguments = parse_argument_string(
-                response_source,
-                &format!("/output/{}/arguments", call.index),
-                "provider function call has no arguments string",
-                "provider returned malformed tool arguments",
-            )?;
-            if !streamed_arguments.semantically_eq(&terminal_arguments)? {
-                return Err(LlmError::InvalidRequest {
-                    message: "Responses stream function call arguments changed before completion"
                         .into(),
                 });
             }
@@ -1225,6 +1218,89 @@ mod function_argument_snapshot_tests {
         assert!(
             matches!(fragments(&frames),Err(LlmError::InvalidRequest{message}) if message.contains("conflict"))
         );
+    }
+
+    #[test]
+    fn ordinary_function_stream_rejects_changed_or_missing_terminal_identity() {
+        let mut changed_name = call("{}");
+        changed_name["name"] = json!("Write");
+        let mut changed_id = call("{}");
+        changed_id["call_id"] = json!("other");
+        for output in [
+            json!([changed_name]),
+            json!([changed_id]),
+            json!([{"type":"message","content":[]}]),
+            json!([]),
+        ] {
+            let frames = [
+                json!({"type":"response.output_item.added","output_index":0,"item":call("")}),
+                json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":"{}"}),
+                json!({"type":"response.completed","response":{"status":"completed","output":output}}),
+            ];
+            assert!(
+                matches!(fragments(&frames), Err(LlmError::InvalidRequest { .. })),
+                "{output}"
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_response_cannot_switch_continuation_identity() {
+        let mut decoder = ResponsesStreamDecoder::default();
+        decoder
+            .decode_frame(br#"{"type":"response.created","response":{"id":"first"}}"#)
+            .unwrap();
+        let result = decoder.decode_frame(
+            br#"{"type":"response.completed","response":{"id":"second","status":"completed","output":[],"usage":{"input_tokens":4,"output_tokens":2}}}"#,
+        );
+        assert!(matches!(result, Err(LlmError::InvalidRequest { .. })));
+        assert!(decoder.continuation_response().is_none());
+        assert_eq!(decoder.usage_report().usage.unwrap().input_tokens, 4);
+    }
+
+    #[test]
+    fn duplicate_function_index_is_rejected_before_another_delta() {
+        let added = json!({"type":"response.output_item.added","output_index":0,"item":call("")});
+        assert!(matches!(
+            fragments(&[added.clone(), added]),
+            Err(LlmError::InvalidRequest { .. })
+        ));
+    }
+
+    #[test]
+    fn terminal_snapshot_can_fill_arguments_but_cannot_introduce_a_new_call() {
+        let added = json!({"type":"response.output_item.added","output_index":0,"item":call("")});
+        let terminal = json!({"type":"response.completed","response":{
+            "status":"completed","output":[call(r#"{"path":"file"}"#)]
+        }});
+        assert_eq!(
+            fragments(&[added, terminal.clone()]).unwrap(),
+            r#"{"path":"file"}"#
+        );
+        assert!(matches!(
+            fragments(&[terminal]),
+            Err(LlmError::InvalidRequest { .. })
+        ));
+    }
+
+    #[test]
+    fn terminal_snapshot_cannot_override_arguments_or_change_item_type() {
+        for terminal in [
+            json!({"type":"response.completed","response":{
+                "status":"completed","output":[call(r#"{"n":9007199254740992}"#)]
+            }}),
+            json!({"type":"response.output_item.done","output_index":0,"item":{"type":"message"}}),
+        ] {
+            let frames = [
+                json!({"type":"response.output_item.added","output_index":0,"item":call("")}),
+                json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":r#"{"n":9007199254740993}"#}),
+                terminal,
+            ];
+            assert!(matches!(
+                fragments(&frames),
+                Err(LlmError::InvalidRequest { .. })
+            ));
+        }
     }
 }
 

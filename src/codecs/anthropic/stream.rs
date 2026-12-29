@@ -331,9 +331,10 @@ impl EventDecoder for AnthropicStreamDecoder {
             }
             Some("content_block_stop") => {
                 self.block_stop(&root, data.as_bytes(), &mut out)?;
-                out.push(StreamEvent::BlockEnd {
-                    block: root["index"].as_u64().unwrap_or_default() as usize,
-                });
+                let block = root["index"].as_u64().unwrap_or_default() as usize;
+                if !self.incomplete_tool_blocks.contains(&block) {
+                    out.push(StreamEvent::BlockEnd { block });
+                }
             }
             Some("message_delta") => {
                 if !self.fallback_blocks.is_empty()
@@ -865,6 +866,37 @@ impl AnthropicStreamDecoder {
             return Ok(());
         }
 
+        // An empty string is a valid fragment. A missing/non-string field or
+        // a different kind of delta must never turn into a zero-argument call.
+        if let Some(call) = self.tools.iter().find(|call| call.index == index) {
+            let Some(partial_json) = delta["partial_json"]
+                .as_str()
+                .filter(|_| delta["type"] == "input_json_delta")
+            else {
+                if !self.incomplete_tool_blocks.contains(&index) {
+                    self.incomplete_tool_blocks.push(index);
+                }
+                self.push_provider_event(root, out);
+                return Ok(());
+            };
+            let decoded = response_json.take_text("/delta/partial_json", partial_json)?;
+            let arguments_fragment =
+                JsonPayloadFragment::from_decoded_text(&decoded.text, decoded.utf16_code_units)
+                    .map_err(|message| LlmError::InvalidRequest {
+                        message: message.into(),
+                    })?;
+            out.push(StreamEvent::ToolCallDelta {
+                block: index,
+                id: call.id.clone(),
+                provider_id: None,
+                caller: call.caller.clone(),
+                toolset_name: call.toolset_name.clone(),
+                name: call.name.clone(),
+                arguments_fragment,
+            });
+            return Ok(());
+        }
+
         match delta.get("type").and_then(Value::as_str) {
             Some("text_delta") => {
                 let text = delta
@@ -895,45 +927,7 @@ impl AnthropicStreamDecoder {
                     .unwrap_or_default()
                     .to_owned(),
             }),
-            Some("citations_delta") => {
-                self.push_provider_event(root, out);
-            }
-            Some("input_json_delta") => {
-                let Some(call) = self.tools.iter().find(|call| call.index == index) else {
-                    self.push_provider_event(root, out);
-                    return Ok(());
-                };
-                let partial_json = delta
-                    .get("partial_json")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let decoded = response_json.take_text("/delta/partial_json", partial_json)?;
-                let arguments_fragment =
-                    JsonPayloadFragment::from_decoded_text(&decoded.text, decoded.utf16_code_units)
-                        .map_err(|message| LlmError::InvalidRequest {
-                            message: message.into(),
-                        })?;
-                out.push(StreamEvent::ToolCallDelta {
-                    block: index,
-                    id: call.id.clone(),
-                    provider_id: None,
-                    caller: call.caller.clone(),
-                    toolset_name: call.toolset_name.clone(),
-                    name: call.name.clone(),
-                    arguments_fragment,
-                });
-                return Ok(());
-            }
-            // Unknown delta types are retained as raw events. A client tool
-            // call cannot be completed after an unknown input delta.
-            _ => {
-                if self.tools.iter().any(|call| call.index == index)
-                    && !self.incomplete_tool_blocks.contains(&index)
-                {
-                    self.incomplete_tool_blocks.push(index);
-                }
-                self.push_provider_event(root, out);
-            }
+            _ => self.push_provider_event(root, out),
         }
         Ok(())
     }
@@ -1294,6 +1288,40 @@ fn serialized_value_size(value: &Value) -> Result<usize, LlmError> {
 mod stop_delta_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn invalid_client_tool_delta_never_becomes_a_completed_empty_call() {
+        for delta in [
+            json!({"type":"input_json_delta","partial_json":null}),
+            json!({"type":"input_json_delta"}),
+            json!({"type":"text_delta","text":"ignored"}),
+            json!({"type":"unknown_delta"}),
+        ] {
+            let mut decoder = AnthropicStreamDecoder::default();
+            let mut assembly = crate::stream_assembly::StreamAccumulator::new();
+            for frame in [
+                json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t","name":"read","input":{}}}),
+                json!({"type":"content_block_delta","index":1,"delta":delta}),
+                json!({"type":"content_block_stop","index":1}),
+                json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":8}}),
+            ] {
+                for event in decoder
+                    .decode_frame(&serde_json::to_vec(&frame).unwrap())
+                    .unwrap()
+                {
+                    assembly.observe(&event);
+                }
+            }
+            assert!(assembly.completed_blocks().is_empty(), "{delta}");
+            assert!(assembly.content_at(1).is_none());
+            assert!(matches!(
+                decoder.decode_frame(br#"{"type":"message_stop"}"#),
+                Err(LlmError::StreamInterrupted { .. })
+            ));
+            assert_eq!(decoder.usage_report().usage.unwrap().output_tokens, 8);
+        }
+    }
+
     #[test]
     fn stream_error_text_keeps_native_statusless_units_and_timeout_role() {
         for kind in ["api_error", "timeout_error"] {
