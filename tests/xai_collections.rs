@@ -21,6 +21,15 @@ struct Mock {
     sent: Mutex<Vec<HttpRequest>>,
 }
 
+impl Mock {
+    fn new(replies: impl IntoIterator<Item = (u16, Value)>) -> Self {
+        Self {
+            replies: Mutex::new(replies.into_iter().collect()),
+            sent: Mutex::new(vec![]),
+        }
+    }
+}
+
 #[async_trait]
 impl Transport for Mock {
     async fn send(&self, request: HttpRequest) -> Result<StreamResponse, LlmError> {
@@ -125,6 +134,23 @@ impl Transport for FailingStreamTransport {
     }
 }
 
+fn work_client(transport: &dyn Transport) -> XaiCollectionsClient<'_> {
+    XaiCollectionsClient::new(
+        transport,
+        XaiCollectionsConfig::new("xai-work", "team/account-1")
+            .with_api_base_url("https://api.test/v1")
+            .with_management_base_url("https://management.test/v1"),
+    )
+    .unwrap()
+}
+
+fn alpha_collection(client: &XaiCollectionsClient<'_>) -> XaiCollectionRef {
+    XaiCollectionRef {
+        scope: client.scope().clone(),
+        collection_id: "collection_alpha".into(),
+    }
+}
+
 fn credentials() -> XaiCollectionsCredentials {
     XaiCollectionsCredentials::new(
         Secret::new("xai-api-secret".to_owned()),
@@ -144,26 +170,14 @@ fn collection_json(id: &str, name: &str) -> Value {
 
 #[tokio::test]
 async fn create_and_list_use_management_key_and_create_scoped_refs() {
-    let mock = Mock {
-        replies: Mutex::new(
-            vec![
-                (200, collection_json("collection_alpha", "Research")),
-                (
-                    200,
-                    json!({"collections":[collection_json("collection_alpha", "Research")],"pagination_token":"next/1"}),
-                ),
-            ]
-            .into(),
+    let mock = Mock::new([
+        (200, collection_json("collection_alpha", "Research")),
+        (
+            200,
+            json!({"collections":[collection_json("collection_alpha", "Research")],"pagination_token":"next/1"}),
         ),
-        sent: Mutex::new(vec![]),
-    };
-    let client = XaiCollectionsClient::new(
-        &mock,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
+    ]);
+    let client = work_client(&mock);
     let creds = credentials();
 
     let created = client
@@ -229,46 +243,31 @@ async fn create_and_list_use_management_key_and_create_scoped_refs() {
 
 #[tokio::test]
 async fn upload_then_attach_lists_and_removes_the_scoped_document() {
-    let mock = Mock {
-        replies: Mutex::new(
-            vec![
-                (
-                    200,
-                    json!({"id":"file_1","filename":"guide.md","bytes":5,"created_at":1780000000}),
-                ),
-                (200, json!({})),
-                (
-                    200,
-                    json!({"documents":[{
+    let mock = Mock::new([
+        (
+            200,
+            json!({"id":"file_1","filename":"guide.md","bytes":5,"created_at":1780000000}),
+        ),
+        (200, json!({})),
+        (
+            200,
+            json!({"documents":[{
                         "file_metadata":{"file_id":"file_1","name":"guide.md","size_bytes":"5","content_type":"text/markdown"},
                         "fields":{"author":"Mina"},"status":"DOCUMENT_STATUS_PROCESSED"
                     }],"pagination_token":null}),
-                ),
-                (
-                    200,
-                    json!({
-                        "file_metadata":{"file_id":"file_1","name":"guide.md","size_bytes":"5","content_type":"text/markdown"},
-                        "fields":{"author":"Mina"},"status":"DOCUMENT_STATUS_PROCESSED"
-                    }),
-                ),
-                (200, json!({})),
-            ]
-            .into(),
         ),
-        sent: Mutex::new(vec![]),
-    };
-    let client = XaiCollectionsClient::new(
-        &mock,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
+        (
+            200,
+            json!({
+                "file_metadata":{"file_id":"file_1","name":"guide.md","size_bytes":"5","content_type":"text/markdown"},
+                "fields":{"author":"Mina"},"status":"DOCUMENT_STATUS_PROCESSED"
+            }),
+        ),
+        (200, json!({})),
+    ]);
+    let client = work_client(&mock);
     let creds = credentials();
-    let collection = XaiCollectionRef {
-        scope: client.scope().clone(),
-        collection_id: "collection_alpha".into(),
-    };
+    let collection = alpha_collection(&client);
     let uploaded = client
         .upload_file(
             &UploadFile {
@@ -337,33 +336,18 @@ async fn upload_then_attach_lists_and_removes_the_scoped_document() {
 
 #[tokio::test]
 async fn search_uses_api_key_and_rejects_refs_from_another_scope() {
-    let mock = Mock {
-        replies: Mutex::new(
-            vec![(
-                200,
-                json!({"matches":[{
-                    "file_id":"file_1",
-                    "chunk_id":"chunk_1",
-                    "chunk_content":"A useful passage",
-                    "score":0.91,
-                    "collection_ids":["collection_alpha"]
-                }]}),
-            )]
-            .into(),
-        ),
-        sent: Mutex::new(vec![]),
-    };
-    let client = XaiCollectionsClient::new(
-        &mock,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
-    let collection = XaiCollectionRef {
-        scope: client.scope().clone(),
-        collection_id: "collection_alpha".into(),
-    };
+    let mock = Mock::new([(
+        200,
+        json!({"matches":[{
+            "file_id":"file_1",
+            "chunk_id":"chunk_1",
+            "chunk_content":"A useful passage",
+            "score":0.91,
+            "collection_ids":["collection_alpha"]
+        }]}),
+    )]);
+    let client = work_client(&mock);
+    let collection = alpha_collection(&client);
     let creds = credentials();
     let result = client
         .search(
@@ -412,23 +396,11 @@ async fn search_uses_api_key_and_rejects_refs_from_another_scope() {
 
 #[tokio::test]
 async fn search_can_select_each_documented_retrieval_mode() {
-    let mock = Mock {
-        replies: Mutex::new(vec![(200, json!({"matches":[]})); 3].into()),
-        sent: Mutex::new(vec![]),
-    };
-    let client = XaiCollectionsClient::new(
-        &mock,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
+    let mock = Mock::new(vec![(200, json!({"matches":[]})); 3]);
+    let client = work_client(&mock);
     let request = XaiSearchRequest {
         query: "quarterly revenue".into(),
-        collections: vec![XaiCollectionRef {
-            scope: client.scope().clone(),
-            collection_id: "collection_alpha".into(),
-        }],
+        collections: vec![alpha_collection(&client)],
         filter: None,
         retrieval_mode: None,
     };
@@ -456,21 +428,9 @@ async fn search_can_select_each_documented_retrieval_mode() {
 
 #[tokio::test]
 async fn list_query_options_reject_empty_or_control_only_values_before_dispatch() {
-    let mock = Mock {
-        replies: Mutex::new(VecDeque::new()),
-        sent: Mutex::new(vec![]),
-    };
-    let client = XaiCollectionsClient::new(
-        &mock,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
-    let collection = XaiCollectionRef {
-        scope: client.scope().clone(),
-        collection_id: "collection_alpha".into(),
-    };
+    let mock = Mock::new([]);
+    let client = work_client(&mock);
+    let collection = alpha_collection(&client);
 
     assert!(matches!(
         client
@@ -502,30 +462,15 @@ async fn list_query_options_reject_empty_or_control_only_values_before_dispatch(
 
 #[tokio::test]
 async fn search_rejects_provider_matches_outside_the_requested_collections() {
-    let mock = Mock {
-        replies: Mutex::new(
-            vec![(
-                200,
-                json!({"matches":[{
-                    "file_id":"file_1",
-                    "collection_ids":["collection_other"]
-                }]}),
-            )]
-            .into(),
-        ),
-        sent: Mutex::new(vec![]),
-    };
-    let client = XaiCollectionsClient::new(
-        &mock,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
-    let collection = XaiCollectionRef {
-        scope: client.scope().clone(),
-        collection_id: "collection_alpha".into(),
-    };
+    let mock = Mock::new([(
+        200,
+        json!({"matches":[{
+            "file_id":"file_1",
+            "collection_ids":["collection_other"]
+        }]}),
+    )]);
+    let client = work_client(&mock);
+    let collection = alpha_collection(&client);
     let result = client
         .search(
             &XaiSearchRequest {
@@ -545,21 +490,9 @@ async fn search_rejects_provider_matches_outside_the_requested_collections() {
 
 #[tokio::test]
 async fn delete_collection_uses_management_key_and_collection_scope() {
-    let mock = Mock {
-        replies: Mutex::new(vec![(200, json!({}))].into()),
-        sent: Mutex::new(vec![]),
-    };
-    let client = XaiCollectionsClient::new(
-        &mock,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
-    let collection = XaiCollectionRef {
-        scope: client.scope().clone(),
-        collection_id: "collection_alpha".into(),
-    };
+    let mock = Mock::new([(200, json!({}))]);
+    let client = work_client(&mock);
+    let collection = alpha_collection(&client);
     client
         .delete_collection(&collection, &credentials())
         .await
@@ -578,21 +511,9 @@ async fn delete_collection_uses_management_key_and_collection_scope() {
 
 #[tokio::test]
 async fn update_collection_uses_put_returns_scoped_metadata_and_preflights() {
-    let mock = Mock {
-        replies: Mutex::new(vec![(200, collection_json("collection_alpha", "Updated"))].into()),
-        sent: Mutex::new(vec![]),
-    };
-    let client = XaiCollectionsClient::new(
-        &mock,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
-    let collection = XaiCollectionRef {
-        scope: client.scope().clone(),
-        collection_id: "collection_alpha".into(),
-    };
+    let mock = Mock::new([(200, collection_json("collection_alpha", "Updated"))]);
+    let client = work_client(&mock);
+    let collection = alpha_collection(&client);
     let updated = client
         .update_collection(
             &collection,
@@ -648,10 +569,7 @@ async fn update_collection_uses_put_returns_scoped_metadata_and_preflights() {
             .with_management_base_url("https://management.test/v1"),
     )
     .unwrap();
-    let foreign = XaiCollectionRef {
-        scope: other_account.scope().clone(),
-        collection_id: "collection_alpha".into(),
-    };
+    let foreign = alpha_collection(&other_account);
     assert!(matches!(
         client
             .update_collection(
@@ -694,21 +612,9 @@ async fn update_collection_uses_put_returns_scoped_metadata_and_preflights() {
 #[tokio::test]
 async fn update_collection_rejects_malformed_and_mismatched_responses() {
     for body in [Value::Null, collection_json("collection_other", "Updated")] {
-        let mock = Mock {
-            replies: Mutex::new(vec![(200, body)].into()),
-            sent: Mutex::new(vec![]),
-        };
-        let client = XaiCollectionsClient::new(
-            &mock,
-            XaiCollectionsConfig::new("xai-work", "team/account-1")
-                .with_api_base_url("https://api.test/v1")
-                .with_management_base_url("https://management.test/v1"),
-        )
-        .unwrap();
-        let collection = XaiCollectionRef {
-            scope: client.scope().clone(),
-            collection_id: "collection_alpha".into(),
-        };
+        let mock = Mock::new([(200, body)]);
+        let client = work_client(&mock);
+        let collection = alpha_collection(&client);
         assert!(matches!(
             client
                 .update_collection(
@@ -731,17 +637,8 @@ async fn update_transport_failure_is_reported_without_retry() {
     let transport = FailingTransport {
         sent: Mutex::new(vec![]),
     };
-    let client = XaiCollectionsClient::new(
-        &transport,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
-    let collection = XaiCollectionRef {
-        scope: client.scope().clone(),
-        collection_id: "collection_alpha".into(),
-    };
+    let client = work_client(&transport);
+    let collection = alpha_collection(&client);
     let result = client
         .update_collection(
             &collection,
@@ -763,32 +660,17 @@ async fn update_transport_failure_is_reported_without_retry() {
 
 #[tokio::test]
 async fn batch_get_documents_accepts_a_subset_and_preserves_native_status() {
-    let mock = Mock {
-        replies: Mutex::new(
-            vec![(
-                200,
-                json!({"documents":[{
+    let mock = Mock::new([(
+        200,
+        json!({"documents":[{
                     "file_metadata":{"file_id":"file_2","name":"second.md","size_bytes":"8","content_type":"text/markdown"},
                     "fields":{"author":"Mina"},
                     "status":"DOCUMENT_STATUS_FAILED",
                     "error_message":"indexing failed"
                 }] }),
-            )]
-            .into(),
-        ),
-        sent: Mutex::new(vec![]),
-    };
-    let client = XaiCollectionsClient::new(
-        &mock,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
-    let collection = XaiCollectionRef {
-        scope: client.scope().clone(),
-        collection_id: "collection_alpha".into(),
-    };
+    )]);
+    let client = work_client(&mock);
+    let collection = alpha_collection(&client);
     let documents = ["file_1", "file_2"].map(|file_id| XaiDocumentRef {
         collection: collection.clone(),
         file_id: file_id.into(),
@@ -817,29 +699,14 @@ async fn batch_get_documents_accepts_a_subset_and_preserves_native_status() {
 
 #[tokio::test]
 async fn batch_get_documents_preflights_refs_and_rejects_unrequested_response_ids() {
-    let mock = Mock {
-        replies: Mutex::new(
-            vec![(
-                200,
-                json!({"documents":[{
-                    "file_metadata":{"file_id":"file_other"},"fields":{}
-                }]}),
-            )]
-            .into(),
-        ),
-        sent: Mutex::new(vec![]),
-    };
-    let client = XaiCollectionsClient::new(
-        &mock,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
-    let collection = XaiCollectionRef {
-        scope: client.scope().clone(),
-        collection_id: "collection_alpha".into(),
-    };
+    let mock = Mock::new([(
+        200,
+        json!({"documents":[{
+            "file_metadata":{"file_id":"file_other"},"fields":{}
+        }]}),
+    )]);
+    let client = work_client(&mock);
+    let collection = alpha_collection(&client);
     let document = XaiDocumentRef {
         collection: collection.clone(),
         file_id: "file_1".into(),
@@ -901,17 +768,8 @@ async fn direct_collection_upload_streams_management_multipart_and_returns_docum
         attempts: AtomicUsize::new(0),
         sent: Mutex::new(vec![]),
     };
-    let client = XaiCollectionsClient::new(
-        &mock,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
-    let collection = XaiCollectionRef {
-        scope: client.scope().clone(),
-        collection_id: "collection_alpha".into(),
-    };
+    let client = work_client(&mock);
+    let collection = alpha_collection(&client);
     let source = futures::stream::iter(vec![
         Ok(Bytes::from_static(b"hel")),
         Ok(Bytes::from_static(b"lo")),
@@ -961,17 +819,8 @@ async fn direct_collection_upload_source_invalid_request_has_unknown_outcome_onc
         attempts: AtomicUsize::new(0),
         sent: Mutex::new(vec![]),
     };
-    let client = XaiCollectionsClient::new(
-        &mock,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
-    let collection = XaiCollectionRef {
-        scope: client.scope().clone(),
-        collection_id: "collection_alpha".into(),
-    };
+    let client = work_client(&mock);
+    let collection = alpha_collection(&client);
     let source = futures::stream::iter(vec![Err(LlmError::InvalidRequest {
         message: "source failed after dispatch".into(),
     })]);
@@ -996,17 +845,8 @@ async fn direct_collection_upload_timeout_is_unknown_and_not_retried() {
     let transport = FailingStreamTransport {
         attempts: AtomicUsize::new(0),
     };
-    let client = XaiCollectionsClient::new(
-        &transport,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
-    let collection = XaiCollectionRef {
-        scope: client.scope().clone(),
-        collection_id: "collection_alpha".into(),
-    };
+    let client = work_client(&transport);
+    let collection = alpha_collection(&client);
     let result = client
         .upload_document_stream(
             &collection,
@@ -1029,17 +869,8 @@ async fn direct_collection_upload_preflights_document_size_before_dispatch() {
         attempts: AtomicUsize::new(0),
         sent: Mutex::new(vec![]),
     };
-    let client = XaiCollectionsClient::new(
-        &mock,
-        XaiCollectionsConfig::new("xai-work", "team/account-1")
-            .with_api_base_url("https://api.test/v1")
-            .with_management_base_url("https://management.test/v1"),
-    )
-    .unwrap();
-    let collection = XaiCollectionRef {
-        scope: client.scope().clone(),
-        collection_id: "collection_alpha".into(),
-    };
+    let client = work_client(&mock);
+    let collection = alpha_collection(&client);
     let stream = futures::stream::empty::<Result<Bytes, LlmError>>();
     let result = client
         .upload_document_stream(

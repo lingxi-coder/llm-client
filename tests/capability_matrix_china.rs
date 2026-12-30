@@ -1342,6 +1342,40 @@ fn qwen_standalone_asr_realtime_is_region_scoped_and_distinct() {
     }
 }
 
+fn check_published_knowledge_service(matrix: &Value, operation_id: &str, source_id: &str) {
+    let rows = matrix["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|service| service["operation_id"] == operation_id)
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 1);
+    let row = rows[0];
+    assert_eq!(row["profile"], "qwen");
+    assert_eq!(row["provider_id"], "qwen");
+    assert_eq!(row["region"], "china_beijing");
+    assert_eq!(row["evidence_date"], "2026-09-26");
+    assert_eq!(row["live_validation"], "not_run");
+    assert_eq!(row["account_region_validation"], "unknown");
+    assert_eq!(row["availability"]["state"], "documented");
+    assert_eq!(row["cell"]["status"], "supported");
+    assert_eq!(row["cell"]["basis"], "explicit_support");
+    assert_eq!(
+        strings(&row["cell"]["source_ids"]),
+        BTreeSet::from([source_id])
+    );
+    assert_eq!(
+        strings(&row["availability"]["source_ids"]),
+        BTreeSet::from([source_id])
+    );
+
+    for profile in matrix["profiles"].as_array().unwrap() {
+        for model in profile["models"].as_array().unwrap() {
+            assert!(model["cells"].get(operation_id).is_none());
+        }
+    }
+}
+
 #[test]
 fn qwen_published_knowledge_search_is_distinct_and_beijing_only() {
     let matrix = matrix();
@@ -1380,37 +1414,7 @@ fn qwen_published_knowledge_search_is_distinct_and_beijing_only() {
         );
     }
 
-    let rows = matrix["services"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|service| service["operation_id"] == operation_id)
-        .collect::<Vec<_>>();
-    assert_eq!(rows.len(), 1);
-    let row = rows[0];
-    assert_eq!(row["profile"], "qwen");
-    assert_eq!(row["provider_id"], "qwen");
-    assert_eq!(row["region"], "china_beijing");
-    assert_eq!(row["evidence_date"], "2026-09-26");
-    assert_eq!(row["live_validation"], "not_run");
-    assert_eq!(row["account_region_validation"], "unknown");
-    assert_eq!(row["availability"]["state"], "documented");
-    assert_eq!(row["cell"]["status"], "supported");
-    assert_eq!(row["cell"]["basis"], "explicit_support");
-    assert_eq!(
-        strings(&row["cell"]["source_ids"]),
-        BTreeSet::from([source_id])
-    );
-    assert_eq!(
-        strings(&row["availability"]["source_ids"]),
-        BTreeSet::from([source_id])
-    );
-
-    for profile in matrix["profiles"].as_array().unwrap() {
-        for model in profile["models"].as_array().unwrap() {
-            assert!(model["cells"].get(operation_id).is_none());
-        }
-    }
+    check_published_knowledge_service(&matrix, operation_id, source_id);
     for service in matrix["services"].as_array().unwrap() {
         if service["operation_id"] == "service.knowledge.search" {
             assert!(!strings(&service["cell"]["source_ids"]).contains(source_id));
@@ -1461,37 +1465,7 @@ fn qwen_published_knowledge_chat_is_beijing_only_and_requires_streaming() {
         );
     }
 
-    let rows = matrix["services"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|service| service["operation_id"] == operation_id)
-        .collect::<Vec<_>>();
-    assert_eq!(rows.len(), 1);
-    let row = rows[0];
-    assert_eq!(row["profile"], "qwen");
-    assert_eq!(row["provider_id"], "qwen");
-    assert_eq!(row["region"], "china_beijing");
-    assert_eq!(row["evidence_date"], "2026-09-26");
-    assert_eq!(row["live_validation"], "not_run");
-    assert_eq!(row["account_region_validation"], "unknown");
-    assert_eq!(row["availability"]["state"], "documented");
-    assert_eq!(row["cell"]["status"], "supported");
-    assert_eq!(row["cell"]["basis"], "explicit_support");
-    assert_eq!(
-        strings(&row["cell"]["source_ids"]),
-        BTreeSet::from([source_id])
-    );
-    assert_eq!(
-        strings(&row["availability"]["source_ids"]),
-        BTreeSet::from([source_id])
-    );
-
-    for profile in matrix["profiles"].as_array().unwrap() {
-        for model in profile["models"].as_array().unwrap() {
-            assert!(model["cells"].get(operation_id).is_none());
-        }
-    }
+    check_published_knowledge_service(&matrix, operation_id, source_id);
     for service in matrix["services"].as_array().unwrap() {
         if service["operation_id"] == "service.knowledge.search_published" {
             assert!(!strings(&service["cell"]["source_ids"]).contains(source_id));

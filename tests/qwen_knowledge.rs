@@ -1,6 +1,8 @@
+#[path = "support/knowledge_http.rs"]
+mod knowledge_http;
+
 use async_trait::async_trait;
-use bytes::Bytes;
-use futures::StreamExt;
+use knowledge_http::{Mock, Reply};
 use lingxi_llm_client::{
     protocol::{LlmError, Secret},
     providers::qwen::knowledge::{
@@ -12,55 +14,13 @@ use lingxi_llm_client::{
     transport::{HttpRequest, StreamResponse, Transport},
 };
 use serde_json::{json, Value};
-use std::collections::VecDeque;
 
-enum MockReply {
-    Response { status: u16, body: Value },
-    TransportFailure,
+fn mock_http(replies: impl IntoIterator<Item = Reply>) -> Mock {
+    Mock::new("req-qwen-kb-1", replies)
 }
 
-struct Mock {
-    replies: std::sync::Mutex<VecDeque<MockReply>>,
-    requests: std::sync::Mutex<Vec<HttpRequest>>,
-}
-
-impl Mock {
-    fn new(replies: impl IntoIterator<Item = MockReply>) -> Self {
-        Self {
-            replies: std::sync::Mutex::new(replies.into_iter().collect()),
-            requests: std::sync::Mutex::new(Vec::new()),
-        }
-    }
-}
-
-#[async_trait]
-impl Transport for Mock {
-    async fn send(&self, request: HttpRequest) -> Result<StreamResponse, LlmError> {
-        self.requests.lock().unwrap().push(request);
-        match self
-            .replies
-            .lock()
-            .unwrap()
-            .pop_front()
-            .expect("unexpected HTTP request")
-        {
-            MockReply::Response { status, body } => {
-                let bytes = serde_json::to_vec(&body).unwrap();
-                Ok(StreamResponse {
-                    status,
-                    headers: vec![("x-request-id".into(), "req-qwen-kb-1".into())],
-                    body: futures::stream::once(async move { Ok(Bytes::from(bytes)) }).boxed(),
-                })
-            }
-            MockReply::TransportFailure => Err(LlmError::TransportTimeout {
-                message: "mock timeout after request dispatch".into(),
-            }),
-        }
-    }
-}
-
-fn response(status: u16, body: Value) -> MockReply {
-    MockReply::Response { status, body }
+fn response(status: u16, body: Value) -> Reply {
+    Reply::Response { status, body }
 }
 
 fn scope(region: QwenKnowledgeRegion, account: &str, workspace: &str) -> QwenKnowledgeScope {
@@ -104,7 +64,7 @@ fn document_row(id: &str) -> Value {
 
 #[tokio::test]
 async fn retrieves_chunks_through_the_documented_beijing_route() {
-    let mock = Mock::new([response(
+    let mock = mock_http([response(
         200,
         success(json!({"nodes":[{
             "text":"Returns are accepted within 30 days.",
@@ -167,7 +127,7 @@ async fn retrieves_chunks_through_the_documented_beijing_route() {
 
 #[tokio::test]
 async fn creates_knowledge_base_and_initial_import_with_exact_camel_case_contract() {
-    let mock = Mock::new([response(
+    let mock = mock_http([response(
         200,
         success(json!({
             "pipelineId":"index-123",
@@ -224,7 +184,7 @@ async fn creates_knowledge_base_and_initial_import_with_exact_camel_case_contrac
 
 #[tokio::test]
 async fn lists_and_finds_knowledge_bases_using_only_the_documented_list_route() {
-    let mock = Mock::new([
+    let mock = mock_http([
         response(
             200,
             success(json!({
@@ -270,7 +230,7 @@ async fn lists_and_finds_knowledge_bases_using_only_the_documented_list_route() 
 
 #[tokio::test]
 async fn update_and_delete_knowledge_base_use_documented_fields_and_routes() {
-    let mock = Mock::new([
+    let mock = mock_http([
         response(
             200,
             success(json!({"id":"index-123","created_at":1700000000,"updated_at":1700000001})),
@@ -322,7 +282,7 @@ async fn update_and_delete_knowledge_base_use_documented_fields_and_routes() {
 
 #[tokio::test]
 async fn lists_details_and_deletes_only_same_knowledge_base_documents() {
-    let mock = Mock::new([
+    let mock = mock_http([
         response(
             200,
             success(
@@ -402,7 +362,7 @@ async fn lists_details_and_deletes_only_same_knowledge_base_documents() {
 
 #[tokio::test]
 async fn appends_files_and_queries_import_status_once() {
-    let mock = Mock::new([
+    let mock = mock_http([
         response(
             200,
             success(json!({"pipelineId":"index-123","ingestionId":"job-9","status":"PENDING"})),
@@ -465,7 +425,7 @@ async fn appends_files_and_queries_import_status_once() {
 
 #[tokio::test]
 async fn cross_scope_knowledge_document_and_job_refs_are_rejected_before_http() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = service(
         &mock,
         QwenKnowledgeRegion::Beijing,
@@ -504,7 +464,7 @@ async fn cross_scope_knowledge_document_and_job_refs_are_rejected_before_http() 
 
 #[tokio::test]
 async fn singapore_mutations_are_preflighted_without_guessing_a_route() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = service(
         &mock,
         QwenKnowledgeRegion::Singapore,
@@ -528,7 +488,7 @@ async fn singapore_mutations_are_preflighted_without_guessing_a_route() {
 
 #[tokio::test]
 async fn uncertain_create_is_not_retried_and_reports_unknown_dispatch() {
-    let mock = Mock::new([MockReply::TransportFailure]);
+    let mock = mock_http([Reply::Timeout("mock timeout after request dispatch")]);
     let service = service(
         &mock,
         QwenKnowledgeRegion::Beijing,
@@ -549,7 +509,7 @@ async fn uncertain_create_is_not_retried_and_reports_unknown_dispatch() {
 
 #[tokio::test]
 async fn server_failure_is_unknown_but_explicit_client_rejection_is_definite() {
-    let server = Mock::new([response(
+    let server = mock_http([response(
         503,
         json!({"code":"SystemError","success":false,"message":"busy"}),
     )]);
@@ -569,7 +529,7 @@ async fn server_failure_is_unknown_but_explicit_client_rejection_is_definite() {
     assert_eq!(error.dispatch(), QwenKnowledgeDispatch::Unknown);
     assert_eq!(server.requests.lock().unwrap().len(), 1);
 
-    let client = Mock::new([response(
+    let client = mock_http([response(
         400,
         json!({"code":"Index.InvalidParameter","success":false,"message":"bad input"}),
     )]);
@@ -591,7 +551,7 @@ async fn server_failure_is_unknown_but_explicit_client_rejection_is_definite() {
 
 #[tokio::test]
 async fn business_errors_on_http_200_are_not_reported_as_empty_success() {
-    let mock = Mock::new([response(
+    let mock = mock_http([response(
         200,
         json!({
             "code":"Index.NotFound",
@@ -628,7 +588,7 @@ async fn business_errors_on_http_200_are_not_reported_as_empty_success() {
 
 #[tokio::test]
 async fn invalid_requests_are_rejected_before_http() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = service(
         &mock,
         QwenKnowledgeRegion::Beijing,
@@ -672,7 +632,7 @@ fn request_options() -> lingxi_llm_client::RequestOptions {
 
 #[tokio::test]
 async fn credentials_are_required_per_operation_and_can_rotate() {
-    let mock = Mock::new([
+    let mock = mock_http([
         response(401, json!({"error":"rejected"})),
         response(401, json!({"error":"rejected"})),
     ]);

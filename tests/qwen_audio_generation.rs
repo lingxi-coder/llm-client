@@ -1,6 +1,8 @@
-use async_trait::async_trait;
+#[path = "support/buffered_http.rs"]
+mod buffered_http;
+
+use buffered_http::{reply, MockTransport};
 use bytes::Bytes;
-use futures::{stream, StreamExt};
 use lingxi_llm_client::{
     protocol::{LlmError, Secret},
     providers::qwen::audio_generation::{
@@ -9,64 +11,10 @@ use lingxi_llm_client::{
         QwenAudioGenerationSampleRate, QwenAudioGenerationScope, QwenAudioGenerationService,
         QwenAudioReferenceFormat, QWEN_AUDIO_GENERATION_PATH,
     },
-    HttpRequest, RequestOptions, StreamResponse, Transport,
+    RequestOptions,
 };
 use serde_json::{json, Value};
-use std::{collections::VecDeque, sync::Mutex, time::Duration};
-
-struct Reply {
-    status: u16,
-    body: Vec<u8>,
-}
-
-#[derive(Clone, Debug)]
-struct Sent {
-    method: String,
-    url: String,
-    headers: Vec<(String, String)>,
-    body: Vec<u8>,
-}
-
-struct MockTransport {
-    replies: Mutex<VecDeque<Result<Reply, LlmError>>>,
-    sent: Mutex<Vec<Sent>>,
-}
-
-impl MockTransport {
-    fn new(replies: impl IntoIterator<Item = Result<Reply, LlmError>>) -> Self {
-        Self {
-            replies: Mutex::new(replies.into_iter().collect()),
-            sent: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn sent(&self) -> Vec<Sent> {
-        self.sent.lock().unwrap().clone()
-    }
-}
-
-#[async_trait]
-impl Transport for MockTransport {
-    async fn send(&self, request: HttpRequest) -> Result<StreamResponse, LlmError> {
-        self.sent.lock().unwrap().push(Sent {
-            method: request.method,
-            url: request.url,
-            headers: request.headers,
-            body: request.body.to_vec(),
-        });
-        let reply = self
-            .replies
-            .lock()
-            .unwrap()
-            .pop_front()
-            .expect("unexpected Qwen Audio Generation request")?;
-        Ok(StreamResponse {
-            status: reply.status,
-            headers: Vec::new(),
-            body: stream::once(async move { Ok(Bytes::from(reply.body)) }).boxed(),
-        })
-    }
-}
+use std::time::Duration;
 
 fn scope() -> QwenAudioGenerationScope {
     QwenAudioGenerationScope::new("qwen-beijing", "account-7", "workspace-ab12").unwrap()
@@ -78,13 +26,6 @@ fn options() -> RequestOptions {
         account_scope: Some("account-7".to_owned()),
         ..Default::default()
     }
-}
-
-fn reply(status: u16, value: Value) -> Result<Reply, LlmError> {
-    Ok(Reply {
-        status,
-        body: serde_json::to_vec(&value).unwrap(),
-    })
 }
 
 fn success(url: &str) -> Value {

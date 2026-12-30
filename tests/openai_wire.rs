@@ -3,6 +3,10 @@
 //! Context-limit failures must remain distinguishable from authentication,
 //! transport, and other failures so callers can select their own recovery.
 
+#[path = "support/wire_inputs.rs"]
+mod wire_inputs;
+use wire_inputs::{body as body_of, route};
+
 #[path = "support/wire_api.rs"]
 mod wire_api;
 
@@ -11,11 +15,11 @@ mod json_payload_fixture;
 
 use lingxi_llm_client::codecs::openai::chat::{classify_error, OpenAiChatCodec};
 use lingxi_llm_client::protocol::{
-    ChatRequest, ContentBlock, ConversationMessage, DocumentSource, FailoverTriggers, ImageSource,
-    LlmError, MessageRole, ModelCapabilitySupport, ProtocolFamily, ProviderFileSource, ProviderId,
-    ProviderProfile, StopReason, StreamEvent, ToolChoice, ToolSpec, Usage,
+    ChatRequest, ContentBlock, ConversationMessage, DocumentSource, ImageSource, LlmError,
+    MessageRole, ProtocolFamily, ProviderFileSource, ProviderId, ProviderProfile, StopReason,
+    StreamEvent, ToolChoice, ToolSpec, Usage,
 };
-use lingxi_llm_client::{HttpResponse, PricingModelRef, RequestOptions, ResolvedRoute, WireCodec};
+use lingxi_llm_client::{HttpResponse, RequestOptions, WireCodec};
 use serde_json::{json, Value};
 
 fn profile(extra: Value) -> ProviderProfile {
@@ -31,57 +35,8 @@ fn profile(extra: Value) -> ProviderProfile {
     .unwrap()
 }
 
-fn route() -> ResolvedRoute {
-    ResolvedRoute {
-        provider_id: ProviderId::new("acme"),
-        profile_name: "acme".to_owned(),
-        request_model: "wire-m".to_owned(),
-        display_model: "m".to_owned(),
-        pricing_model: PricingModelRef {
-            pricing_provider_id: ProviderId::new("acme"),
-            billing_model: "wire-m".to_owned(),
-            request_model: "wire-m".to_owned(),
-            display_model: "m".to_owned(),
-        },
-        capability_support: ModelCapabilitySupport::default(),
-        connection_chain: vec![],
-        failover: FailoverTriggers::default(),
-    }
-}
-
 fn request() -> ChatRequest {
-    ChatRequest {
-        prompt_cache: Default::default(),
-        output_format: Default::default(),
-        controls: Default::default(),
-        service_tier: None,
-        model: "m".to_owned(),
-        model_source: None,
-        native_options: Vec::new(),
-        hosted_tools: vec![],
-        continuation: None,
-        system: vec![],
-        messages: vec![ConversationMessage {
-            native_options: Vec::new(),
-            role: MessageRole::User,
-            content: vec![ContentBlock::Text {
-                text: "hello".to_owned(),
-                thought_signature: None,
-                citations: None,
-            }],
-        }],
-        tools: vec![],
-        tool_choice: ToolChoice::Auto,
-        max_tokens: None,
-        temperature: None,
-        thinking: None,
-        stop_sequences: vec![],
-        metadata: lingxi_llm_client::protocol::JsonPayload::default(),
-    }
-}
-
-fn body_of(r: &lingxi_llm_client::HttpRequest) -> Value {
-    serde_json::from_slice(&r.body).unwrap()
+    wire_inputs::request(vec![wire_inputs::user("hello")])
 }
 
 #[test]
@@ -264,34 +219,7 @@ fn the_wire_model_is_the_routes_not_the_requests() {
 #[test]
 fn a_tool_result_becomes_its_own_message() {
     let mut req = request();
-    req.messages.push(ConversationMessage {
-        native_options: Vec::new(),
-        role: MessageRole::Assistant,
-        content: vec![ContentBlock::ToolUse {
-            id: lingxi_llm_client::protocol::ToolUseId::new("call-1"),
-            name: "read".to_owned(),
-            input: lingxi_llm_client::protocol::JsonPayload::parse(
-                &json!({"path": "a"}).to_string(),
-            )
-            .unwrap(),
-            provider_id: None,
-            caller: None,
-            toolset_name: None,
-            thought_signature: None,
-        }],
-    });
-    req.messages.push(ConversationMessage {
-        native_options: Vec::new(),
-        role: MessageRole::User,
-        content: vec![ContentBlock::ToolResult {
-            cache_reference: None,
-            tool_use_id: lingxi_llm_client::protocol::ToolUseId::new("call-1"),
-            content: lingxi_llm_client::protocol::JsonPayload::string("contents"),
-            is_error: Some(false),
-            blocks: None,
-            toolset_name: None,
-        }],
-    });
+    req.messages.extend(wire_inputs::tool_exchange("read"));
 
     let http = OpenAiChatCodec
         .encode_request(

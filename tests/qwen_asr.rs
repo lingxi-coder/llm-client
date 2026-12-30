@@ -1,6 +1,7 @@
-use async_trait::async_trait;
-use bytes::Bytes;
-use futures::{stream, StreamExt};
+#[path = "support/buffered_http.rs"]
+mod buffered_http;
+
+use buffered_http::{reply, MockTransport};
 use lingxi_llm_client::{
     protocol::{LlmError, Secret},
     providers::qwen::asr::{
@@ -9,75 +10,9 @@ use lingxi_llm_client::{
         QwenAudioAsrContextTurn, QwenAudioAsrLanguage, QwenAudioAsrModel, QwenAudioAsrParameters,
         QwenAudioAsrRequest, QwenAudioAsrSpecialWordFilter, QWEN3_ASR_FILETRANS_MODEL,
     },
-    HttpRequest, RequestOptions, StreamResponse, Transport,
+    RequestOptions,
 };
 use serde_json::{json, Value};
-use std::{collections::VecDeque, sync::Mutex};
-
-struct Reply {
-    status: u16,
-    body: Vec<u8>,
-}
-
-#[derive(Debug)]
-struct Sent {
-    method: String,
-    url: String,
-    headers: Vec<(String, String)>,
-    body: Vec<u8>,
-}
-
-struct MockTransport {
-    replies: Mutex<VecDeque<Result<Reply, LlmError>>>,
-    sent: Mutex<Vec<Sent>>,
-}
-
-impl MockTransport {
-    fn new(replies: impl IntoIterator<Item = Result<Reply, LlmError>>) -> Self {
-        Self {
-            replies: Mutex::new(replies.into_iter().collect()),
-            sent: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn sent(&self) -> Vec<Sent> {
-        self.sent.lock().unwrap().clone()
-    }
-}
-
-impl Clone for Sent {
-    fn clone(&self) -> Self {
-        Self {
-            method: self.method.clone(),
-            url: self.url.clone(),
-            headers: self.headers.clone(),
-            body: self.body.clone(),
-        }
-    }
-}
-
-#[async_trait]
-impl Transport for MockTransport {
-    async fn send(&self, request: HttpRequest) -> Result<StreamResponse, LlmError> {
-        self.sent.lock().unwrap().push(Sent {
-            method: request.method,
-            url: request.url,
-            headers: request.headers,
-            body: request.body.to_vec(),
-        });
-        let reply = self
-            .replies
-            .lock()
-            .unwrap()
-            .pop_front()
-            .expect("unexpected Qwen ASR request")?;
-        Ok(StreamResponse {
-            status: reply.status,
-            headers: Vec::new(),
-            body: stream::once(async move { Ok(Bytes::from(reply.body)) }).boxed(),
-        })
-    }
-}
 
 fn scope(region: QwenAsrRegion) -> QwenAsrScope {
     QwenAsrScope::new("qwen-main", "account-42", region, "workspace-abc").unwrap()
@@ -89,13 +24,6 @@ fn options() -> RequestOptions {
         account_scope: Some("account-42".to_owned()),
         ..Default::default()
     }
-}
-
-fn reply(status: u16, value: Value) -> Result<Reply, LlmError> {
-    Ok(Reply {
-        status,
-        body: serde_json::to_vec(&value).unwrap(),
-    })
 }
 
 #[tokio::test]

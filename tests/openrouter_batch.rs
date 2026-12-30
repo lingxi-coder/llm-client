@@ -1,64 +1,12 @@
-use async_trait::async_trait;
-use bytes::Bytes;
-use futures::StreamExt;
+#[path = "support/batch_http.rs"]
+mod batch_http;
+
+use batch_http::{reply, MockTransport};
 use lingxi_llm_client::{
     protocol::{LlmError, Secret},
     providers::openrouter::batch::*,
-    transport::{HttpRequest, HttpStreamRequest, StreamResponse, Transport},
 };
 use serde_json::{json, Value};
-use std::{collections::VecDeque, sync::Mutex};
-
-struct Reply {
-    status: u16,
-    body: Value,
-}
-
-struct MockTransport {
-    replies: Mutex<VecDeque<Result<Reply, LlmError>>>,
-    requests: Mutex<Vec<HttpRequest>>,
-}
-
-impl MockTransport {
-    fn new(replies: impl IntoIterator<Item = Result<Reply, LlmError>>) -> Self {
-        Self {
-            replies: Mutex::new(replies.into_iter().collect()),
-            requests: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn requests(&self) -> Vec<HttpRequest> {
-        self.requests.lock().unwrap().clone()
-    }
-
-    fn response(reply: Reply) -> StreamResponse {
-        StreamResponse {
-            status: reply.status,
-            headers: vec![("content-type".into(), "application/json".into())],
-            body: futures::stream::once(async move {
-                Ok(Bytes::from(serde_json::to_vec(&reply.body).unwrap()))
-            })
-            .boxed(),
-        }
-    }
-}
-
-#[async_trait]
-impl Transport for MockTransport {
-    async fn send(&self, request: HttpRequest) -> Result<StreamResponse, LlmError> {
-        self.requests.lock().unwrap().push(request);
-        let reply = self.replies.lock().unwrap().pop_front().unwrap()?;
-        Ok(Self::response(reply))
-    }
-
-    async fn send_stream(&self, _request: HttpStreamRequest) -> Result<StreamResponse, LlmError> {
-        panic!("OpenRouter Batch must not upload a file or stream a request body")
-    }
-}
-
-fn reply(status: u16, body: Value) -> Result<Reply, LlmError> {
-    Ok(Reply { status, body })
-}
 
 fn scope(account: &str) -> OpenRouterBatchScope {
     OpenRouterBatchScope::new("router-prod", account).unwrap()

@@ -1,18 +1,19 @@
+#[path = "support/minimax_voice.rs"]
+mod minimax_voice;
+use minimax_voice::voice_reference;
+
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::StreamExt;
 use lingxi_llm_client::{
-    files::provider_file_endpoint_fingerprint,
-    protocol::{LlmError, ProviderId, Secret},
+    protocol::{LlmError, Secret},
     providers::minimax::tts::{
         MiniMaxTtsAudioFormat, MiniMaxTtsConfig, MiniMaxTtsCredentials, MiniMaxTtsDispatch,
         MiniMaxTtsError, MiniMaxTtsModel, MiniMaxTtsOutput, MiniMaxTtsOutputFormat,
         MiniMaxTtsRegion, MiniMaxTtsRequest, MiniMaxTtsService, MiniMaxTtsStreamError,
         MiniMaxTtsStreamEvent, MiniMaxTtsSubtitleType,
     },
-    providers::minimax::voices::{
-        MiniMaxVoiceKind, MiniMaxVoiceRef, MiniMaxVoicesRegion, MiniMaxVoicesScope,
-    },
+    providers::minimax::voices::{MiniMaxVoiceKind, MiniMaxVoiceRef, MiniMaxVoicesRegion},
     transport::{HttpRequest, StreamResponse, Transport},
 };
 use serde_json::{json, Value};
@@ -108,26 +109,6 @@ fn make_service(transport: &MockTransport) -> MiniMaxTtsService<'_> {
 
 fn credentials() -> MiniMaxTtsCredentials {
     MiniMaxTtsCredentials::new(Secret::new("minimax-test-key".to_owned()))
-}
-
-fn voice_reference(
-    provider_id: &str,
-    profile_name: &str,
-    endpoint_root: &str,
-    account_scope: &str,
-    region: MiniMaxVoicesRegion,
-) -> MiniMaxVoiceRef {
-    MiniMaxVoiceRef {
-        scope: MiniMaxVoicesScope {
-            provider_id: ProviderId::new(provider_id),
-            profile_name: profile_name.to_owned(),
-            endpoint_fingerprint: provider_file_endpoint_fingerprint(endpoint_root),
-            account_scope: account_scope.to_owned(),
-            region,
-        },
-        kind: MiniMaxVoiceKind::Cloned,
-        voice_id: "created-voice-17".into(),
-    }
 }
 
 fn success(audio: &str) -> Value {

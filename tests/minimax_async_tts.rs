@@ -1,9 +1,13 @@
+#[path = "support/minimax_voice.rs"]
+mod minimax_voice;
+use minimax_voice::voice_reference;
+
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::StreamExt;
 use lingxi_llm_client::{
     files::{provider_file_endpoint_fingerprint, ProviderFileRef},
-    protocol::{LlmError, ProtocolFamily, ProviderId, Secret},
+    protocol::{LlmError, ProtocolFamily, Secret},
     providers::minimax::async_tts::{
         MiniMaxAsyncTtsAudioFormat, MiniMaxAsyncTtsAudioSetting, MiniMaxAsyncTtsConfig,
         MiniMaxAsyncTtsDispatch, MiniMaxAsyncTtsError, MiniMaxAsyncTtsFileRef,
@@ -12,9 +16,7 @@ use lingxi_llm_client::{
         MINIMAX_ASYNC_TTS_INTERNATIONAL_BASE,
     },
     providers::minimax::tts::{MiniMaxTtsModel, MiniMaxTtsPronunciationDict},
-    providers::minimax::voices::{
-        MiniMaxVoiceKind, MiniMaxVoiceRef, MiniMaxVoicesRegion, MiniMaxVoicesScope,
-    },
+    providers::minimax::voices::{MiniMaxVoiceKind, MiniMaxVoiceRef, MiniMaxVoicesRegion},
     transport::{HttpRequest, StreamResponse, Transport},
 };
 use serde_json::{json, Value};
@@ -129,26 +131,6 @@ fn text_file_ref(service: &MiniMaxAsyncTtsService<'_>, file_id: &str) -> Provide
         processing_status: None,
         downloadable: None,
         purpose: Some("t2a_async_input".into()),
-    }
-}
-
-fn voice_reference(
-    provider_id: &str,
-    profile_name: &str,
-    endpoint_root: &str,
-    account_scope: &str,
-    region: MiniMaxVoicesRegion,
-) -> MiniMaxVoiceRef {
-    MiniMaxVoiceRef {
-        scope: MiniMaxVoicesScope {
-            provider_id: ProviderId::new(provider_id),
-            profile_name: profile_name.to_owned(),
-            endpoint_fingerprint: provider_file_endpoint_fingerprint(endpoint_root),
-            account_scope: account_scope.to_owned(),
-            region,
-        },
-        kind: MiniMaxVoiceKind::Cloned,
-        voice_id: "created-voice-17".into(),
     }
 }
 

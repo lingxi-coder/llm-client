@@ -6,19 +6,19 @@ mod wire_api;
 
 use lingxi_llm_client::{
     codecs::{openai::responses::OpenAiResponsesCodec, EncodeRequest, WireCodec},
-    protocol::{
-        ChatRequest, ContentBlock, LlmError, ProtocolFamily, ProviderProfile, Region, StreamEvent,
-    },
+    protocol::{ChatRequest, ContentBlock, LlmError, ProtocolFamily, ProviderProfile, StreamEvent},
     providers::openai::containers::{OpenAiContainerRef, OpenAiContainerScope},
-    HttpResponse, LlmClientBuilder, RequestOptions,
+    HttpResponse, RequestOptions,
 };
 use serde_json::{json, Value};
 
 #[path = "support/json_payload_fixture.rs"]
 mod json_payload_fixture;
-use std::sync::Arc;
 
+#[path = "support/qwen_responses.rs"]
+mod qwen_responses;
 mod support;
+use qwen_responses::{completed, decode_frames, offline_client};
 
 fn profile(model: &str) -> ProviderProfile {
     serde_json::from_value(json!({
@@ -51,6 +51,17 @@ fn request() -> ChatRequest {
     request
 }
 
+fn tool_call() -> Value {
+    json!({
+        "id":"ci-1",
+        "type":"code_interpreter_call",
+        "status":"completed",
+        "container_id":"cntr-1",
+        "code":"print(2 + 2)",
+        "outputs":[{"type":"logs","logs":"4"}]
+    })
+}
+
 #[test]
 fn qwen_responses_encodes_documented_tool_and_required_thinking_flag() {
     let profile = profile("qwen3.8-max");
@@ -70,10 +81,7 @@ fn qwen_responses_encodes_documented_tool_and_required_thinking_flag() {
 #[tokio::test]
 async fn undocumented_combinations_are_rejected_before_transport() {
     let profile = profile("qwen3.8-max");
-    let client = LlmClientBuilder::with_transport(Arc::new(support::NoHttp), &[profile])
-        .with_region(Region::International)
-        .build()
-        .unwrap();
+    let client = offline_client(profile);
 
     let mut with_memory = request();
     with_memory.hosted_tools = vec![
@@ -118,10 +126,7 @@ async fn undocumented_combinations_are_rejected_before_transport() {
 #[tokio::test]
 async fn qwen_rejects_openai_container_references_before_transport() {
     let profile = profile("qwen3.8-max");
-    let client = LlmClientBuilder::with_transport(Arc::new(support::NoHttp), &[profile])
-        .with_region(Region::International)
-        .build()
-        .unwrap();
+    let client = offline_client(profile);
     let scope = OpenAiContainerScope::new("qwen-search-test", "account-a").unwrap();
     let container = OpenAiContainerRef::from_id(&scope, "cntr_openai-only").unwrap();
     let mut request = request();
@@ -144,11 +149,7 @@ async fn qwen_rejects_openai_container_references_before_transport() {
 #[tokio::test]
 async fn unsupported_model_and_conflicting_profile_defaults_are_preflighted() {
     let unsupported_profile = profile("qwen3.7-max");
-    let unsupported_client =
-        LlmClientBuilder::with_transport(Arc::new(support::NoHttp), &[unsupported_profile])
-            .with_region(Region::International)
-            .build()
-            .unwrap();
+    let unsupported_client = offline_client(unsupported_profile);
     let mut unsupported_request = request();
     unsupported_request.model = "qwen3.7-max".into();
     assert!(matches!(
@@ -161,11 +162,7 @@ async fn unsupported_model_and_conflicting_profile_defaults_are_preflighted() {
 
     let mut conflicting_profile = profile("qwen3.8-max");
     conflicting_profile.extra["body"]["enable_thinking"] = Value::Bool(false);
-    let conflicting_client =
-        LlmClientBuilder::with_transport(Arc::new(support::NoHttp), &[conflicting_profile])
-            .with_region(Region::International)
-            .build()
-            .unwrap();
+    let conflicting_client = offline_client(conflicting_profile);
     assert!(matches!(
         conflicting_client
             .chat()
@@ -179,31 +176,16 @@ async fn unsupported_model_and_conflicting_profile_defaults_are_preflighted() {
 fn qwen_response_preserves_call_output_and_provider_tool_usage() {
     let profile = profile("qwen3.8-max");
     let context = wire_api::context(&profile, "qwen3.8-max", &RequestOptions::default());
-    let item = json!({
-        "id":"ci-1",
-        "type":"code_interpreter_call",
-        "status":"completed",
-        "container_id":"cntr-1",
-        "code":"print(2 + 2)",
-        "outputs":[{"type":"logs","logs":"4"}]
-    });
+    let item = tool_call();
     let response = OpenAiResponsesCodec
         .decode_response(
             &HttpResponse {
                 status: 200,
                 headers: vec![],
-                body: serde_json::to_vec(&json!({
-                    "id":"resp-1",
-                    "status":"completed",
-                    "model":"qwen3.8-max",
-                    "output":[item],
-                    "usage":{
-                        "input_tokens":8,
-                        "output_tokens":5,
-                        "total_tokens":13,
-                        "x_tools":{"code_interpreter":{"count":2}}
-                    }
-                }))
+                body: serde_json::to_vec(&completed(
+                    &item,
+                    json!({"code_interpreter":{"count":2}}),
+                ))
                 .unwrap()
                 .into(),
             },
@@ -236,26 +218,8 @@ fn qwen_stream_keeps_status_events_and_complete_native_output() {
         file_account_scope: None,
     };
     let context = wire_api::context(&profile, "qwen3.8-max", &options);
-    let item = json!({
-        "id":"ci-1",
-        "type":"code_interpreter_call",
-        "status":"completed",
-        "container_id":"cntr-1",
-        "code":"print(2 + 2)",
-        "outputs":[{"type":"logs","logs":"4"}]
-    });
-    let completed = json!({
-        "id":"resp-1",
-        "status":"completed",
-        "model":"qwen3.8-max",
-        "output":[item],
-        "usage":{
-            "input_tokens":8,
-            "output_tokens":5,
-            "total_tokens":13,
-            "x_tools":{"code_interpreter":{"count":2}}
-        }
-    });
+    let item = tool_call();
+    let completed = completed(&item, json!({"code_interpreter":{"count":2}}));
     let frames = [
         json!({
             "type":"response.code_interpreter_call.in_progress",
@@ -283,28 +247,7 @@ fn qwen_stream_keeps_status_events_and_complete_native_output() {
         }),
         json!({"type":"response.completed","sequence_number":7,"response":completed}),
     ];
-    let stream = frames
-        .iter()
-        .map(|frame| format!("data: {frame}\n\n"))
-        .collect::<String>();
-    let mut decoder = OpenAiResponsesCodec.stream_decoder(&context);
-    let mut events = Vec::new();
-    for chunk in stream.as_bytes().chunks(13) {
-        events.extend(
-            decoder
-                .push_bytes(chunk)
-                .into_iter()
-                .collect::<Result<Vec<_>, _>>()
-                .unwrap(),
-        );
-    }
-    events.extend(
-        decoder
-            .finish()
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap(),
-    );
+    let events = decode_frames(&context, &frames);
 
     let native = events
         .iter()

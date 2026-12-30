@@ -1,65 +1,23 @@
-use async_trait::async_trait;
-use bytes::Bytes;
-use futures::StreamExt;
+#[path = "support/knowledge_http.rs"]
+mod knowledge_http;
+
+use knowledge_http::{Mock, Reply};
 use lingxi_llm_client::{
-    protocol::{LlmError, Secret},
+    protocol::Secret,
     providers::qwen::knowledge::{
         QwenKnowledgeDispatch, QwenKnowledgeError, QwenKnowledgeRef, QwenKnowledgeRegion,
         QwenKnowledgeScope, QwenKnowledgeSearchKbConfig, QwenKnowledgeSearchRef,
         QwenKnowledgeSearchRequest, QwenKnowledgeService,
     },
-    transport::{HttpRequest, StreamResponse, Transport},
 };
 use serde_json::{json, Value};
-use std::{collections::VecDeque, sync::Mutex};
 
-enum Reply {
-    Json { status: u16, body: Value },
-    Failure,
-}
-
-struct Mock {
-    replies: Mutex<VecDeque<Reply>>,
-    requests: Mutex<Vec<HttpRequest>>,
-}
-
-impl Mock {
-    fn new(replies: impl IntoIterator<Item = Reply>) -> Self {
-        Self {
-            replies: Mutex::new(replies.into_iter().collect()),
-            requests: Mutex::new(Vec::new()),
-        }
-    }
-}
-
-#[async_trait]
-impl Transport for Mock {
-    async fn send(&self, request: HttpRequest) -> Result<StreamResponse, LlmError> {
-        self.requests.lock().unwrap().push(request);
-        match self
-            .replies
-            .lock()
-            .unwrap()
-            .pop_front()
-            .expect("unexpected HTTP request")
-        {
-            Reply::Json { status, body } => {
-                let bytes = serde_json::to_vec(&body).unwrap();
-                Ok(StreamResponse {
-                    status,
-                    headers: vec![("x-request-id".into(), "header-search-request".into())],
-                    body: futures::stream::once(async move { Ok(Bytes::from(bytes)) }).boxed(),
-                })
-            }
-            Reply::Failure => Err(LlmError::TransportTimeout {
-                message: "mock search timeout".into(),
-            }),
-        }
-    }
+fn mock_http(replies: impl IntoIterator<Item = Reply>) -> Mock {
+    Mock::new("header-search-request", replies)
 }
 
 fn reply(body: Value) -> Reply {
-    Reply::Json { status: 200, body }
+    Reply::Response { status: 200, body }
 }
 
 fn scope(account: &str) -> QwenKnowledgeScope {
@@ -121,7 +79,7 @@ fn result_node(workspace_id: &str, pipeline_id: &str) -> Value {
 
 #[tokio::test]
 async fn native_search_uses_published_agent_and_returns_raw_nodes_and_metadata() {
-    let mock = Mock::new([reply(search_response(json!([result_node(
+    let mock = mock_http([reply(search_response(json!([result_node(
         "llm-search-workspace",
         "kb-product-1"
     )])))]);
@@ -196,7 +154,7 @@ async fn native_search_uses_published_agent_and_returns_raw_nodes_and_metadata()
 
 #[tokio::test]
 async fn image_only_search_sends_the_required_empty_query() {
-    let mock = Mock::new([reply(search_response(json!([])))]);
+    let mock = mock_http([reply(search_response(json!([])))]);
     let service = service(&mock, "acct-1");
     let request = QwenKnowledgeSearchRequest::images_only(
         search_ref(service.scope()),
@@ -217,7 +175,7 @@ async fn image_only_search_sends_the_required_empty_query() {
 
 #[tokio::test]
 async fn explicit_search_filters_do_not_restrict_agent_bound_result_knowledge_bases() {
-    let mock = Mock::new([reply(search_response(json!([result_node(
+    let mock = mock_http([reply(search_response(json!([result_node(
         "llm-search-workspace",
         "another-agent-bound-kb"
     )])))]);
@@ -239,7 +197,7 @@ async fn explicit_search_filters_do_not_restrict_agent_bound_result_knowledge_ba
 
 #[tokio::test]
 async fn search_and_knowledge_refs_from_another_scope_are_rejected_before_http() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = service(&mock, "acct-1");
     let foreign_request =
         QwenKnowledgeSearchRequest::new(search_ref(&scope("acct-2")), "find something");
@@ -267,7 +225,7 @@ async fn search_and_knowledge_refs_from_another_scope_are_rejected_before_http()
 
 #[tokio::test]
 async fn duplicate_knowledge_ids_and_documented_filter_limits_fail_before_http() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = service(&mock, "acct-1");
     let knowledge = kb_ref(service.scope(), "kb-1");
     let duplicate = QwenKnowledgeSearchRequest::new(search_ref(service.scope()), "query")
@@ -313,7 +271,7 @@ async fn duplicate_knowledge_ids_and_documented_filter_limits_fail_before_http()
 
 #[tokio::test]
 async fn generic_filter_configs_leave_knowledge_type_specific_limits_to_the_provider() {
-    let mock = Mock::new([reply(search_response(json!([])))]);
+    let mock = mock_http([reply(search_response(json!([])))]);
     let service = service(&mock, "acct-1");
     let request = QwenKnowledgeSearchRequest::new(search_ref(service.scope()), "query")
         .with_kb_search_config(
@@ -339,7 +297,7 @@ async fn generic_filter_configs_leave_knowledge_type_specific_limits_to_the_prov
 
 #[tokio::test]
 async fn empty_search_intent_and_mismatched_result_workspace_fail_without_retry() {
-    let empty_mock = Mock::new([]);
+    let empty_mock = mock_http([]);
     let empty_service = service(&empty_mock, "acct-1");
     let empty = QwenKnowledgeSearchRequest::new(search_ref(empty_service.scope()), "");
     assert!(matches!(
@@ -362,7 +320,7 @@ async fn empty_search_intent_and_mismatched_result_workspace_fail_without_retry(
     ));
     assert!(empty_mock.requests.lock().unwrap().is_empty());
 
-    let mismatch = Mock::new([reply(search_response(json!([result_node(
+    let mismatch = mock_http([reply(search_response(json!([result_node(
         "other-workspace",
         "kb-1"
     )])))]);
@@ -377,7 +335,7 @@ async fn empty_search_intent_and_mismatched_result_workspace_fail_without_retry(
     assert_eq!(error.dispatch(), QwenKnowledgeDispatch::NotSent);
     assert_eq!(mismatch.requests.lock().unwrap().len(), 1);
 
-    let timeout = Mock::new([Reply::Failure]);
+    let timeout = mock_http([Reply::Timeout("mock search timeout")]);
     let error = service(&timeout, "acct-1")
         .knowledge_search(
             &QwenKnowledgeSearchRequest::new(search_ref(&scope("acct-1")), "query"),

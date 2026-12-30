@@ -1,72 +1,18 @@
-use async_trait::async_trait;
+#[path = "support/google_speech_http.rs"]
+mod google_speech_http;
+use google_speech_http::{Mock, Reply};
+
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use bytes::Bytes;
-use futures::{stream, StreamExt};
 use lingxi_llm_client::{
     hosting::vertex::speech::{
         VertexSpeechError, VertexSpeechModel, VertexSpeechRequest, VertexSpeechScope,
         VertexSpeechService, VertexSpeechSpeaker, VertexSpeechStreamError, VertexSpeechTurn,
     },
-    protocol::{LlmError, Secret},
-    transport::{HttpRequest, StreamResponse, Transport},
+    protocol::Secret,
     RequestOptions,
 };
 use serde_json::{json, Value};
-use std::sync::Mutex;
-
-enum Reply {
-    Response {
-        status: u16,
-        headers: Vec<(String, String)>,
-        body: Bytes,
-    },
-    Stream {
-        status: u16,
-        headers: Vec<(String, String)>,
-        chunks: Vec<Result<Bytes, LlmError>>,
-    },
-}
-
-struct Mock {
-    reply: Mutex<Option<Reply>>,
-    requests: Mutex<Vec<HttpRequest>>,
-}
-
-impl Mock {
-    fn new(reply: Reply) -> Self {
-        Self {
-            reply: Mutex::new(Some(reply)),
-            requests: Mutex::new(Vec::new()),
-        }
-    }
-}
-
-#[async_trait]
-impl Transport for Mock {
-    async fn send(&self, request: HttpRequest) -> Result<StreamResponse, LlmError> {
-        self.requests.lock().unwrap().push(request);
-        match self.reply.lock().unwrap().take().expect("unexpected retry") {
-            Reply::Response {
-                status,
-                headers,
-                body,
-            } => Ok(StreamResponse {
-                status,
-                headers,
-                body: stream::once(async move { Ok(body) }).boxed(),
-            }),
-            Reply::Stream {
-                status,
-                headers,
-                chunks,
-            } => Ok(StreamResponse {
-                status,
-                headers,
-                body: stream::iter(chunks).boxed(),
-            }),
-        }
-    }
-}
 
 fn scope(location: &str) -> VertexSpeechScope {
     VertexSpeechScope::new("vertex-tts", "vertex-prod", "demo-project", location).unwrap()

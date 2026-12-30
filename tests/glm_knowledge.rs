@@ -461,16 +461,8 @@ async fn incomplete_file_upload_response_reports_missing_input_files() {
     assert_eq!(result.missing_files, vec!["missing.txt"]);
 }
 
-#[tokio::test]
-async fn file_upload_timeout_and_malformed_success_responses_remain_uncertain() {
-    let mut server_error = reply(
-        "POST",
-        "https://open.bigmodel.cn/api/llm-application/open/document/upload_document/kb_123",
-        json!({"data":{"partial":"preserved"},"message":"gateway timeout"}),
-    );
-    server_error.status = 503;
-    let (client, _) = setup(vec![server_error]);
-    let result = client
+async fn upload_guide_error(client: &LlmClient) -> GlmKnowledgeError {
+    client
         .provider::<lingxi_llm_client::providers::ZhipuClient>("glm-account")
         .unwrap()
         .knowledge()
@@ -485,7 +477,19 @@ async fn file_upload_timeout_and_malformed_success_responses_remain_uncertain() 
             &options("account-a"),
         )
         .await
-        .unwrap_err();
+        .unwrap_err()
+}
+
+#[tokio::test]
+async fn file_upload_timeout_and_malformed_success_responses_remain_uncertain() {
+    let mut server_error = reply(
+        "POST",
+        "https://open.bigmodel.cn/api/llm-application/open/document/upload_document/kb_123",
+        json!({"data":{"partial":"preserved"},"message":"gateway timeout"}),
+    );
+    server_error.status = 503;
+    let (client, _) = setup(vec![server_error]);
+    let result = upload_guide_error(&client).await;
     assert!(matches!(
         result,
         GlmKnowledgeError::ResponseOutcomeUnknown {
@@ -500,22 +504,7 @@ async fn file_upload_timeout_and_malformed_success_responses_remain_uncertain() 
         "https://open.bigmodel.cn/api/llm-application/open/document/upload_document/kb_123",
         json!({"code":200,"message":"ok","provider_field":"retained"}),
     )]);
-    let result = client
-        .provider::<lingxi_llm_client::providers::ZhipuClient>("glm-account")
-        .unwrap()
-        .knowledge()
-        .upload_file_documents(
-            &knowledge_ref("account-a"),
-            vec![UploadFileStream::from_bytes(
-                "guide.txt",
-                "text/plain",
-                Bytes::from_static(b"guide"),
-            )],
-            &GlmUploadFileDocumentsRequest::default(),
-            &options("account-a"),
-        )
-        .await
-        .unwrap_err();
+    let result = upload_guide_error(&client).await;
     assert!(matches!(
         result,
         GlmKnowledgeError::ResponseOutcomeUnknown {
@@ -881,6 +870,21 @@ async fn retrieval_uses_scoped_native_knowledge_and_document_ids() {
         .any(|(name, value)| name == "authorization" && value.starts_with("Bearer ")));
 }
 
+fn retrieval(fractional_threshold: Option<f32>) -> GlmKnowledgeRetrieveRequest {
+    GlmKnowledgeRetrieveRequest {
+        query: "question".into(),
+        request_id: None,
+        documents: Vec::new(),
+        top_k: None,
+        top_n: None,
+        recall_method: None,
+        recall_ratio: None,
+        rerank: None,
+        rerank_model: None,
+        fractional_threshold,
+    }
+}
+
 #[tokio::test]
 async fn rejects_cross_account_references_before_http() {
     let (client, mock) = setup(vec![]);
@@ -890,18 +894,7 @@ async fn rejects_cross_account_references_before_http() {
         .knowledge()
         .retrieve(
             &[knowledge_ref("account-a")],
-            &GlmKnowledgeRetrieveRequest {
-                query: "question".into(),
-                request_id: None,
-                documents: Vec::new(),
-                top_k: None,
-                top_n: None,
-                recall_method: None,
-                recall_ratio: None,
-                rerank: None,
-                rerank_model: None,
-                fractional_threshold: None,
-            },
+            &retrieval(None),
             &options("account-b"),
         )
         .await
@@ -922,18 +915,7 @@ async fn rejects_retrieval_thresholds_outside_the_open_unit_interval() {
         .knowledge()
         .retrieve(
             &[knowledge_ref("account-a")],
-            &GlmKnowledgeRetrieveRequest {
-                query: "question".into(),
-                request_id: None,
-                documents: Vec::new(),
-                top_k: None,
-                top_n: None,
-                recall_method: None,
-                recall_ratio: None,
-                rerank: None,
-                rerank_model: None,
-                fractional_threshold: Some(0.0),
-            },
+            &retrieval(Some(0.0)),
             &options("account-a"),
         )
         .await
@@ -960,18 +942,7 @@ async fn maps_zhipu_business_errors_even_when_http_is_successful() {
         .knowledge()
         .retrieve(
             &[knowledge_ref("account-a")],
-            &GlmKnowledgeRetrieveRequest {
-                query: "question".into(),
-                request_id: None,
-                documents: Vec::new(),
-                top_k: None,
-                top_n: None,
-                recall_method: None,
-                recall_ratio: None,
-                rerank: None,
-                rerank_model: None,
-                fractional_threshold: None,
-            },
+            &retrieval(None),
             &options("account-a"),
         )
         .await

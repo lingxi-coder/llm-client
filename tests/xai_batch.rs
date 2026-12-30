@@ -1,69 +1,21 @@
-use async_trait::async_trait;
+#[path = "support/batch_http.rs"]
+mod batch_http;
+
+use batch_http::{reply, MockTransport, Reply};
 use bytes::Bytes;
-use futures::StreamExt;
 use lingxi_llm_client::{
     files::{FilePurpose, FileService, UploadFile},
     protocol::{LlmError, ProviderProfile, Secret},
     providers::xai::batch::*,
-    transport::{HttpRequest, HttpStreamRequest, StreamResponse, Transport},
+    transport::HttpRequest,
     ApiKeyAuthenticator,
 };
 use serde_json::{json, Value};
-use std::{collections::VecDeque, sync::Mutex};
-
-struct Reply {
-    status: u16,
-    body: Vec<u8>,
-    headers: Vec<(String, String)>,
-}
-
-struct MockTransport {
-    replies: Mutex<VecDeque<Result<Reply, LlmError>>>,
-    requests: Mutex<Vec<HttpRequest>>,
-}
-
-impl MockTransport {
-    fn new(replies: impl IntoIterator<Item = Result<Reply, LlmError>>) -> Self {
-        Self {
-            replies: Mutex::new(replies.into_iter().collect()),
-            requests: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn requests(&self) -> Vec<HttpRequest> {
-        self.requests.lock().unwrap().clone()
-    }
-}
-
-#[async_trait]
-impl Transport for MockTransport {
-    async fn send(&self, request: HttpRequest) -> Result<StreamResponse, LlmError> {
-        self.requests.lock().unwrap().push(request);
-        let reply = self.replies.lock().unwrap().pop_front().unwrap()?;
-        Ok(StreamResponse {
-            status: reply.status,
-            headers: reply.headers,
-            body: futures::stream::once(async move { Ok(Bytes::from(reply.body)) }).boxed(),
-        })
-    }
-
-    async fn send_stream(&self, _request: HttpStreamRequest) -> Result<StreamResponse, LlmError> {
-        panic!("this test only covers buffered request and file uploads")
-    }
-}
-
-fn reply(status: u16, body: Value) -> Result<Reply, LlmError> {
-    Ok(Reply {
-        status,
-        body: serde_json::to_vec(&body).unwrap(),
-        headers: vec![("content-type".into(), "application/json".into())],
-    })
-}
 
 fn raw_reply(status: u16, body: &'static [u8]) -> Result<Reply, LlmError> {
     Ok(Reply {
         status,
-        body: body.to_vec(),
+        body: vec![Bytes::from_static(body)],
         headers: vec![("content-type".into(), "application/json".into())],
     })
 }
@@ -648,7 +600,7 @@ async fn references_are_checked_before_requests_and_http_errors_are_known() {
         reply(200, batch("batch_123", 1)),
         Ok(Reply {
             status: 404,
-            body: br#"{"error":"missing"}"#.to_vec(),
+            body: vec![Bytes::from_static(br#"{"error":"missing"}"#)],
             headers: vec![("request-id".into(), "req-1".into())],
         }),
     ]);

@@ -1,13 +1,9 @@
-use async_trait::async_trait;
+#[path = "support/realtime_peer.rs"]
+mod realtime_peer;
+
 use bytes::Bytes;
-use futures::{
-    channel::mpsc,
-    executor::block_on,
-    stream::{self, BoxStream},
-    StreamExt,
-};
+use futures::executor::block_on;
 use lingxi_llm_client::providers::zhipu::realtime::GlmRealtimeConfig;
-use lingxi_llm_client::providers::zhipu::realtime::GlmRealtimeEvent;
 use lingxi_llm_client::providers::zhipu::realtime::GlmRealtimeFunctionTool;
 use lingxi_llm_client::providers::zhipu::realtime::GlmRealtimeOutputAudioFormat;
 use lingxi_llm_client::providers::zhipu::realtime::GlmRealtimeRoute;
@@ -16,107 +12,17 @@ use lingxi_llm_client::providers::zhipu::realtime::GlmRealtimeSession;
 use lingxi_llm_client::providers::zhipu::realtime::GlmRealtimeToolChoice;
 use lingxi_llm_client::providers::zhipu::realtime::GlmRealtimeTurnDetection;
 use lingxi_llm_client::providers::zhipu::realtime::GLM_REALTIME_MAINLAND_ENDPOINT;
+use lingxi_llm_client::providers::zhipu::realtime::{GlmRealtimeEvent, GlmRealtimeEvents};
 use lingxi_llm_client::{
     protocol::Secret,
     realtime::{
-        RealtimeAudioFormat, RealtimeClose, RealtimeConnectRequest, RealtimeConnection,
-        RealtimeError, RealtimeEvent, RealtimeFrame, RealtimeInput, RealtimeLimits, RealtimeSink,
-        RealtimeToolResult, RealtimeTransport,
+        RealtimeAudioFormat, RealtimeClose, RealtimeDriver, RealtimeError, RealtimeEvent,
+        RealtimeFrame, RealtimeInput, RealtimeLimits, RealtimeToolResult,
     },
 };
+use realtime_peer::{fake_transport, transport, FakeTransport};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
-
-type Incoming = Result<RealtimeFrame, RealtimeError>;
-
-struct FakeTransport {
-    incoming: Mutex<Option<BoxStream<'static, Incoming>>>,
-    sent: Arc<Mutex<Vec<RealtimeFrame>>>,
-    request: Arc<Mutex<Option<RealtimeConnectRequest>>>,
-    connect_count: Arc<Mutex<usize>>,
-}
-
-struct FakePeer {
-    incoming: mpsc::UnboundedSender<Incoming>,
-    sent: Arc<Mutex<Vec<RealtimeFrame>>>,
-    request: Arc<Mutex<Option<RealtimeConnectRequest>>>,
-    connect_count: Arc<Mutex<usize>>,
-}
-
-struct FakeSink {
-    sent: Arc<Mutex<Vec<RealtimeFrame>>>,
-}
-
-fn fake_transport(preface: &[Value]) -> (Arc<FakeTransport>, FakePeer) {
-    let (incoming_tx, incoming_rx) = mpsc::unbounded();
-    let prefix = preface
-        .iter()
-        .map(|value| Ok(RealtimeFrame::text(value.to_string())))
-        .collect::<Vec<_>>();
-    let incoming = stream::iter(prefix).chain(incoming_rx).boxed();
-    let sent = Arc::new(Mutex::new(Vec::new()));
-    let request = Arc::new(Mutex::new(None));
-    let connect_count = Arc::new(Mutex::new(0));
-    (
-        Arc::new(FakeTransport {
-            incoming: Mutex::new(Some(incoming)),
-            sent: sent.clone(),
-            request: request.clone(),
-            connect_count: connect_count.clone(),
-        }),
-        FakePeer {
-            incoming: incoming_tx,
-            sent,
-            request,
-            connect_count,
-        },
-    )
-}
-
-#[async_trait]
-impl RealtimeTransport for FakeTransport {
-    async fn connect(
-        &self,
-        request: RealtimeConnectRequest,
-    ) -> Result<RealtimeConnection, RealtimeError> {
-        *self.request.lock().unwrap() = Some(request);
-        *self.connect_count.lock().unwrap() += 1;
-        let incoming = self
-            .incoming
-            .lock()
-            .unwrap()
-            .take()
-            .expect("one connection per fake transport");
-        Ok(RealtimeConnection {
-            outbound: Box::new(FakeSink {
-                sent: self.sent.clone(),
-            }),
-            inbound: incoming,
-        })
-    }
-}
-
-#[async_trait]
-impl RealtimeSink for FakeSink {
-    async fn ping(&mut self, _payload: bytes::Bytes) -> Result<(), RealtimeError> {
-        Err(RealtimeError::InvalidInput {
-            message: "test transport does not support explicit WebSocket Ping frames".into(),
-        })
-    }
-
-    fn abort(&mut self) {
-        // The test transport releases its local state when dropped.
-    }
-
-    async fn send(&mut self, frame: RealtimeFrame) -> Result<(), RealtimeError> {
-        self.sent.lock().unwrap().push(frame);
-        Ok(())
-    }
-
-    async fn close(&mut self, _close: RealtimeClose) -> Result<(), RealtimeError> {
-        Ok(())
-    }
-}
+use std::sync::Arc;
 
 fn route() -> GlmRealtimeRoute {
     GlmRealtimeRoute::mainland_china()
@@ -142,19 +48,27 @@ fn setup_events() -> [Value; 3] {
     ]
 }
 
-fn sent_json(sent: &Arc<Mutex<Vec<RealtimeFrame>>>) -> Vec<Value> {
-    sent.lock()
-        .unwrap()
-        .iter()
-        .map(|frame| match frame {
-            RealtimeFrame::Text(bytes) => serde_json::from_slice(bytes).unwrap(),
-            RealtimeFrame::Binary(_) => panic!("GLM's documented events use JSON text frames"),
-        })
-        .collect()
+async fn connect(
+    route: &GlmRealtimeRoute,
+    fake: Arc<FakeTransport>,
+    config: GlmRealtimeConfig,
+) -> (GlmRealtimeSession, RealtimeDriver) {
+    GlmRealtimeSession::connect(
+        transport(fake),
+        route.clone(),
+        scope(route),
+        Secret::from("ephemeral".to_owned()),
+        config,
+        limits(),
+    )
+    .await
+    .unwrap()
 }
 
-fn transport(transport: Arc<FakeTransport>) -> Arc<dyn RealtimeTransport> {
-    transport
+async fn skip_setup(events: &mut GlmRealtimeEvents) {
+    for _ in 0..3 {
+        let _ = events.next().await;
+    }
 }
 
 #[test]
@@ -211,7 +125,7 @@ fn setup_binds_mainland_route_account_and_ephemeral_bearer_credential() {
         assert_eq!(*peer.connect_count.lock().unwrap(), 1);
         assert!(!format!("{request:?}").contains("per-call-token"));
 
-        let sent = sent_json(&peer.sent);
+        let sent = peer.sent_json();
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["type"], "session.update");
         assert_eq!(sent[0]["session"]["input_audio_format"], "wav");
@@ -229,28 +143,17 @@ fn clear_audio_uses_glm_native_input_buffer_event() {
     block_on(async {
         let route = route();
         let (fake, peer) = fake_transport(&setup_events());
-        let (session, driver) = GlmRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("ephemeral".to_owned()),
-            GlmRealtimeConfig::default(),
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, GlmRealtimeConfig::default()).await;
         let (control, mut events) = session.into_parts();
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             control.send(RealtimeInput::ClearAudio).unwrap();
             control.close(RealtimeClose::normal("done")).await.unwrap();
         };
         let ((), driver_result) = futures::join!(session_task, driver.run());
         driver_result.unwrap();
 
-        let sent = sent_json(&peer.sent);
+        let sent = peer.sent_json();
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[1], json!({"type":"input_audio_buffer.clear"}));
     });
@@ -266,22 +169,11 @@ fn client_vad_audio_commit_and_text_use_glm_native_events() {
             output_audio_format: GlmRealtimeOutputAudioFormat::Mp3,
             ..Default::default()
         };
-        let (session, driver) = GlmRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("ephemeral".to_owned()),
-            config,
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, config).await;
         let (control, mut events) = session.into_parts();
 
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             control
                 .send(RealtimeInput::Audio {
                     data: Bytes::from_static(b"wav-fragment"),
@@ -299,7 +191,7 @@ fn client_vad_audio_commit_and_text_use_glm_native_events() {
         let ((), driver_result) = futures::join!(session_task, driver.run());
         driver_result.unwrap();
 
-        let sent = sent_json(&peer.sent);
+        let sent = peer.sent_json();
         assert_eq!(sent[0]["session"]["output_audio_format"], "mp3");
         assert_eq!(
             sent[1],
@@ -320,21 +212,10 @@ fn server_vad_rejects_audio_commit_but_allows_explicit_tool_continuation_and_can
     block_on(async {
         let route = route();
         let (fake, peer) = fake_transport(&setup_events());
-        let (session, driver) = GlmRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("ephemeral".to_owned()),
-            GlmRealtimeConfig::default(),
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, GlmRealtimeConfig::default()).await;
         let (control, mut events) = session.into_parts();
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             assert!(matches!(
                 control.send(RealtimeInput::CommitAudio),
                 Err(RealtimeError::InvalidInput { .. })
@@ -346,7 +227,7 @@ fn server_vad_rejects_audio_commit_but_allows_explicit_tool_continuation_and_can
         let ((), driver_result) = futures::join!(session_task, driver.run());
         driver_result.unwrap();
         assert_eq!(
-            &sent_json(&peer.sent)[1..],
+            &peer.sent_json()[1..],
             [
                 json!({"type":"response.create"}),
                 json!({"type":"response.cancel"})
@@ -360,16 +241,7 @@ fn audio_transcript_output_usage_and_provider_errors_are_typed_and_preserved() {
     block_on(async {
         let route = route();
         let (fake, peer) = fake_transport(&setup_events());
-        let (session, driver) = GlmRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("ephemeral".to_owned()),
-            GlmRealtimeConfig::default(),
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, GlmRealtimeConfig::default()).await;
         let (control, mut events) = session.into_parts();
         peer.incoming
             .unbounded_send(Ok(RealtimeFrame::text(
@@ -398,9 +270,7 @@ fn audio_transcript_output_usage_and_provider_errors_are_typed_and_preserved() {
             .unwrap();
 
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             assert!(matches!(
                 events.next().await,
                 Some(GlmRealtimeEvent::AudioDelta {
@@ -458,21 +328,10 @@ fn scope_mismatch_and_invalid_audio_fail_before_queueing() {
         assert!(matches!(result, Err(RealtimeError::InvalidConfig { .. })));
         assert_eq!(*peer.connect_count.lock().unwrap(), 0);
 
-        let (session, driver) = GlmRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("ephemeral".to_owned()),
-            GlmRealtimeConfig::default(),
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, GlmRealtimeConfig::default()).await;
         let (control, mut events) = session.into_parts();
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             assert!(matches!(
                 control.send(RealtimeInput::Audio {
                     data: Bytes::from_static(&[1]),
@@ -486,7 +345,7 @@ fn scope_mismatch_and_invalid_audio_fail_before_queueing() {
         };
         let ((), driver_result) = futures::join!(session_task, driver.run());
         driver_result.unwrap();
-        assert_eq!(sent_json(&peer.sent).len(), 1);
+        assert_eq!(peer.sent_json().len(), 1);
     });
 }
 
@@ -509,27 +368,16 @@ fn session_update_advertises_glm_flattened_function_tools_and_choice() {
             tool_choice: Some(GlmRealtimeToolChoice::Function("lookup_order".into())),
             ..Default::default()
         };
-        let (session, driver) = GlmRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("ephemeral".to_owned()),
-            config,
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, config).await;
         let (control, mut events) = session.into_parts();
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             control.close(RealtimeClose::normal("done")).await.unwrap();
         };
         let ((), driver_result) = futures::join!(session_task, driver.run());
         driver_result.unwrap();
 
-        let setup = sent_json(&peer.sent).remove(0);
+        let setup = peer.sent_json().remove(0);
         assert_eq!(setup["session"]["tools"][0]["type"], "function");
         assert_eq!(setup["session"]["tools"][0]["name"], "lookup_order");
         assert_eq!(
@@ -550,16 +398,7 @@ fn function_call_events_keep_optional_call_id_and_native_payload() {
     block_on(async {
         let route = route();
         let (fake, peer) = fake_transport(&setup_events());
-        let (session, driver) = GlmRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("ephemeral".to_owned()),
-            GlmRealtimeConfig::default(),
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, GlmRealtimeConfig::default()).await;
         let (control, mut events) = session.into_parts();
         let with_call_id = json!({
             "type":"response.function_call_arguments.done",
@@ -585,9 +424,7 @@ fn function_call_events_keep_optional_call_id_and_native_payload() {
             .unwrap();
 
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             assert!(matches!(
                 events.next().await,
                 Some(GlmRealtimeEvent::FunctionCallArgumentsDone {
@@ -627,21 +464,10 @@ fn tool_outputs_preserve_call_ids_and_continue_only_when_requested() {
     block_on(async {
         let route = route();
         let (fake, peer) = fake_transport(&setup_events());
-        let (session, driver) = GlmRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("ephemeral".to_owned()),
-            GlmRealtimeConfig::default(),
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, GlmRealtimeConfig::default()).await;
         let (control, mut events) = session.into_parts();
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             control
                 .send(RealtimeInput::ToolResult {
                     call_id: "call-single".into(),
@@ -668,7 +494,7 @@ fn tool_outputs_preserve_call_ids_and_continue_only_when_requested() {
         let ((), driver_result) = futures::join!(session_task, driver.run());
         driver_result.unwrap();
 
-        let sent = sent_json(&peer.sent);
+        let sent = peer.sent_json();
         assert_eq!(sent.len(), 5);
         assert_eq!(sent[1]["type"], "conversation.item.create");
         assert_eq!(
@@ -730,9 +556,7 @@ fn invalid_function_result_batch_and_tool_setup_fail_without_partial_send() {
         .unwrap();
         let (control, mut events) = session.into_parts();
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             let error = control
                 .send(RealtimeInput::ToolResults {
                     results: vec![
@@ -752,7 +576,7 @@ fn invalid_function_result_batch_and_tool_setup_fail_without_partial_send() {
         };
         let ((), driver_result) = futures::join!(session_task, driver.run());
         driver_result.unwrap();
-        let sent = sent_json(&peer.sent);
+        let sent = peer.sent_json();
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["type"], "session.update");
     });
@@ -763,23 +587,12 @@ fn unexpected_remote_close_is_reported_without_automatic_reconnect() {
     block_on(async {
         let route = route();
         let (fake, peer) = fake_transport(&setup_events());
-        let (session, driver) = GlmRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("ephemeral".to_owned()),
-            GlmRealtimeConfig::default(),
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, GlmRealtimeConfig::default()).await;
         let (control, mut events) = session.into_parts();
         peer.incoming.close_channel();
 
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             assert!(matches!(
                 events.next().await,
                 Some(GlmRealtimeEvent::Realtime(
@@ -802,16 +615,7 @@ fn malformed_audio_delta_is_a_bounded_protocol_error() {
     block_on(async {
         let route = route();
         let (fake, peer) = fake_transport(&setup_events());
-        let (session, driver) = GlmRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("ephemeral".to_owned()),
-            GlmRealtimeConfig::default(),
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, GlmRealtimeConfig::default()).await;
         let (control, mut events) = session.into_parts();
         peer.incoming
             .unbounded_send(Ok(RealtimeFrame::text(
@@ -819,9 +623,7 @@ fn malformed_audio_delta_is_a_bounded_protocol_error() {
             )))
             .unwrap();
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             assert!(matches!(
                 events.next().await,
                 Some(GlmRealtimeEvent::Realtime(RealtimeEvent::ProviderError {

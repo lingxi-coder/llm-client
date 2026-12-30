@@ -1,3 +1,7 @@
+#[path = "support/speech_peer.rs"]
+mod speech_peer;
+use speech_peer::FakePeer;
+
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::{
@@ -50,10 +54,6 @@ struct FakeTransport {
     hold_input_sends: bool,
     auto_finish: bool,
     send_release: Mutex<Option<oneshot::Receiver<()>>>,
-}
-
-struct FakePeer {
-    shared: Arc<Shared>,
 }
 
 struct FakeSink {
@@ -192,10 +192,10 @@ impl RealtimeSink for FakeSink {
         }
         match value.get("event").and_then(Value::as_str) {
             Some("task_start") if matches!(self.start_behavior, StartBehavior::Ack) => {
-                self.respond(task_event("task_started"));
+                self.shared.respond(task_event("task_started"));
             }
             Some("task_finish") if self.auto_finish => {
-                self.respond(task_event("task_finished"));
+                self.shared.respond(task_event("task_finished"));
                 self.shared.inbound_sender.lock().unwrap().take();
             }
             _ => {}
@@ -210,64 +210,7 @@ impl RealtimeSink for FakeSink {
     }
 }
 
-impl FakeSink {
-    fn respond(&self, event: Value) {
-        let sender = self.shared.inbound_sender.lock().unwrap().clone();
-        if let Some(sender) = sender {
-            let _ = sender.unbounded_send(Ok(RealtimeFrame::text(event.to_string())));
-        }
-    }
-}
-
 impl FakePeer {
-    fn respond(&self, event: Value) {
-        let sender = self.shared.inbound_sender.lock().unwrap().clone();
-        if let Some(sender) = sender {
-            let _ = sender.unbounded_send(Ok(RealtimeFrame::text(event.to_string())));
-        }
-    }
-
-    fn respond_raw(&self, frame: RealtimeFrame) {
-        let sender = self.shared.inbound_sender.lock().unwrap().clone();
-        if let Some(sender) = sender {
-            let _ = sender.unbounded_send(Ok(frame));
-        }
-    }
-
-    fn fail_inbound(&self, message: &str) {
-        let sender = self.shared.inbound_sender.lock().unwrap().clone();
-        if let Some(sender) = sender {
-            let _ = sender.unbounded_send(Err(RealtimeError::Transport {
-                message: message.to_owned(),
-            }));
-        }
-    }
-
-    fn close_inbound(&self) {
-        self.shared.inbound_sender.lock().unwrap().take();
-    }
-
-    fn outbound(&self) -> Vec<Value> {
-        self.shared.outbound.lock().unwrap().clone()
-    }
-
-    fn connect_request(&self) -> RealtimeConnectRequest {
-        self.shared
-            .connect_request
-            .lock()
-            .unwrap()
-            .clone()
-            .expect("transport request captured")
-    }
-
-    fn connect_count(&self) -> usize {
-        *self.shared.connect_count.lock().unwrap()
-    }
-
-    fn close_count(&self) -> usize {
-        *self.shared.close_count.lock().unwrap()
-    }
-
     fn send_pending(&self) -> bool {
         *self.shared.send_pending.lock().unwrap()
     }

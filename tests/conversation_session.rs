@@ -129,6 +129,24 @@ async fn complete(
         .await
         .unwrap()
 }
+async fn start_stream(
+    session: &mut ConversationSession,
+    client: &LlmClient,
+    request: &ChatRequest,
+) -> ModelStream {
+    session
+        .stream_in(
+            &client.snapshot(),
+            "one",
+            request,
+            &options(),
+            || Ok(()),
+            |_| {},
+        )
+        .await
+        .unwrap()
+}
+
 fn followup(request: &mut ChatRequest, response: ChatResponse) {
     request.messages.push(response.message);
     request
@@ -777,33 +795,13 @@ async fn streaming_commits_only_at_terminal_and_http_recovery_is_bounded() {
     let client = client(&mock, profile(family));
     let mut session = ConversationSession::new();
     let mut request = request();
-    let mut stream = session
-        .stream_in(
-            &client.snapshot(),
-            "one",
-            &request,
-            &options(),
-            || Ok(()),
-            |_| {},
-        )
-        .await
-        .unwrap();
+    let mut stream = start_stream(&mut session, &client, &request).await;
     let mut accumulator = StreamAccumulator::new();
     while let Some(event) = stream.next().await {
         accumulator.observe(&event.unwrap());
     }
     followup(&mut request, accumulator.snapshot().response);
-    let mut stream = session
-        .stream_in(
-            &client.snapshot(),
-            "one",
-            &request,
-            &options(),
-            || Ok(()),
-            |_| {},
-        )
-        .await
-        .unwrap();
+    let mut stream = start_stream(&mut session, &client, &request).await;
     while let Some(event) = stream.next().await {
         event.unwrap();
     }
@@ -823,17 +821,7 @@ async fn dropping_a_stream_or_reusing_an_old_observer_cannot_seed_a_new_turn() {
     let client = client(&mock, profile("open_ai_responses"));
     let mut session = ConversationSession::new();
     let mut request = request();
-    let stream = session
-        .stream_in(
-            &client.snapshot(),
-            "one",
-            &request,
-            &options(),
-            || Ok(()),
-            |_| {},
-        )
-        .await
-        .unwrap();
+    let stream = start_stream(&mut session, &client, &request).await;
     drop(stream);
     request
         .messages
@@ -931,17 +919,7 @@ async fn anthropic_streaming_tool_results_and_automatic_cache_continue() {
     let mut request = request();
     request.tools=serde_json::from_value(json!([{"name":"lookup","description":"lookup","input_schema":{"type":"object","properties":{"n":{"type":"integer"}}}}])).unwrap();
     request.prompt_cache.automatic = Some(CacheTtl::FiveMinutes);
-    let mut stream = session
-        .stream_in(
-            &client.snapshot(),
-            "one",
-            &request,
-            &options(),
-            || Ok(()),
-            |_| {},
-        )
-        .await
-        .unwrap();
+    let mut stream = start_stream(&mut session, &client, &request).await;
     let mut accumulator = StreamAccumulator::new();
     while let Some(event) = stream.next().await {
         accumulator.observe(&event.unwrap());
@@ -980,17 +958,7 @@ async fn gemini_streaming_terminal_without_steps_retains_exact_decoder_steps() {
         );
         let mut session = ConversationSession::new();
         let mut request = request();
-        let mut stream = session
-            .stream_in(
-                &client.snapshot(),
-                "one",
-                &request,
-                &options(),
-                || Ok(()),
-                |_| {},
-            )
-            .await
-            .unwrap();
+        let mut stream = start_stream(&mut session, &client, &request).await;
         let mut accumulator = StreamAccumulator::new();
         while let Some(event) = stream.next().await {
             accumulator.observe(&event.unwrap());
@@ -1162,17 +1130,7 @@ async fn websocket_phases_preserve_visible_text_order_and_enable_delta_requests(
             .unwrap();
         let mut session = ConversationSession::new();
         let mut request = request();
-        let mut stream = session
-            .stream_in(
-                &client.snapshot(),
-                "one",
-                &request,
-                &options(),
-                || Ok(()),
-                |_| {},
-            )
-            .await
-            .unwrap();
+        let mut stream = start_stream(&mut session, &client, &request).await;
         let mut accumulator = StreamAccumulator::new();
         while let Some(event) = stream.next().await {
             accumulator.observe(&event.unwrap());
@@ -1194,17 +1152,7 @@ async fn websocket_phases_preserve_visible_text_order_and_enable_delta_requests(
             matches!(&first.message.content[3], ContentBlock::ProviderContent { value, .. } if value.string_at("/phase").as_deref() == Some("final_answer"))
         );
         followup(&mut request, first);
-        let mut stream = session
-            .stream_in(
-                &client.snapshot(),
-                "one",
-                &request,
-                &options(),
-                || Ok(()),
-                |_| {},
-            )
-            .await
-            .unwrap();
+        let mut stream = start_stream(&mut session, &client, &request).await;
         while let Some(event) = stream.next().await {
             event.unwrap();
         }
@@ -1344,17 +1292,7 @@ async fn websocket_store_false_recovers_from_pre_generation_error_and_reconnects
             {"type":"response.completed","response":response("open_ai_responses",id,"4921")}]),
         );
     }
-    let mut stream = session
-        .stream_in(
-            &client.snapshot(),
-            "one",
-            &request,
-            &options(),
-            || Ok(()),
-            |_| {},
-        )
-        .await
-        .unwrap();
+    let mut stream = start_stream(&mut session, &client, &request).await;
     let mut accumulator = StreamAccumulator::new();
     while let Some(event) = stream.next().await {
         accumulator.observe(&event.unwrap());
@@ -1508,17 +1446,7 @@ async fn retired_stream_observer_cannot_overwrite_a_newer_completed_chain() {
     let client = client(&mock, profile("open_ai_responses"));
     let mut session = ConversationSession::new();
     let mut request = request();
-    let mut old = session
-        .stream_in(
-            &client.snapshot(),
-            "one",
-            &request,
-            &options(),
-            || Ok(()),
-            |_| {},
-        )
-        .await
-        .unwrap();
+    let mut old = start_stream(&mut session, &client, &request).await;
     request.messages[0] = ConversationMessage::user_text("new branch");
     let newer = complete(&mut session, &client, &request, &options()).await;
     while let Some(event) = old.next().await {
@@ -1688,17 +1616,7 @@ async fn pooled_transport_reuse_never_inherits_another_querys_history() {
             {"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"4921"},
             {"type":"response.completed","response":response("open_ai_responses",id,"4921")}
         ]));
-        let mut stream = session
-            .stream_in(
-                &client.snapshot(),
-                "one",
-                &request,
-                &options(),
-                || Ok(()),
-                |_| {},
-            )
-            .await
-            .unwrap();
+        let mut stream = start_stream(&mut session, &client, &request).await;
         let mut accumulator = StreamAccumulator::new();
         while let Some(event) = stream.next().await {
             accumulator.observe(&event.unwrap());

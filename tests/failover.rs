@@ -2551,10 +2551,7 @@ fn complete_cannot_be_changed_to_streaming_by_profile_body_extras() {
     assert_eq!(body.get("stream"), None);
 }
 
-#[test]
-fn a_fallback_without_its_own_credential_is_never_sent() {
-    use lingxi_llm_client::protocol::Secret;
-
+fn credential_pair() -> (ProviderProfile, ProviderProfile) {
     let mut primary = conn(
         "primary",
         "https://one.test",
@@ -2575,7 +2572,11 @@ fn a_fallback_without_its_own_credential_is_never_sent() {
     );
     primary.auth = lingxi_llm_client::protocol::AuthStrategy::ApiKey;
     secondary.auth = lingxi_llm_client::protocol::AuthStrategy::ApiKey;
-    let http = ScriptedTransport::new(vec![
+    (primary, secondary)
+}
+
+fn overloaded_primary() -> Arc<ScriptedTransport> {
+    ScriptedTransport::new(vec![
         (
             "https://one.test",
             Err(LlmError::Overloaded {
@@ -2584,7 +2585,15 @@ fn a_fallback_without_its_own_credential_is_never_sent() {
             }),
         ),
         ("https://two.test", Ok(200)),
-    ]);
+    ])
+}
+
+#[test]
+fn a_fallback_without_its_own_credential_is_never_sent() {
+    use lingxi_llm_client::protocol::Secret;
+
+    let (primary, secondary) = credential_pair();
+    let http = overloaded_primary();
     let client = client(&[primary, secondary], http.clone());
     let opts = RequestOptions {
         credential: Some(Secret::new("primary-secret".to_owned())),
@@ -2599,26 +2608,7 @@ fn a_fallback_uses_its_explicit_credential_and_reports_the_actual_profile() {
     use lingxi_llm_client::protocol::{Secret, Submission, TokenPricing};
     use std::collections::BTreeMap;
 
-    let mut primary = conn(
-        "primary",
-        "https://one.test",
-        model("m", "m"),
-        Some("g"),
-        0,
-        "per_token",
-        false,
-    );
-    let mut secondary = conn(
-        "secondary",
-        "https://two.test",
-        model("m", "m"),
-        Some("g"),
-        1,
-        "per_token",
-        true,
-    );
-    primary.auth = lingxi_llm_client::protocol::AuthStrategy::ApiKey;
-    secondary.auth = lingxi_llm_client::protocol::AuthStrategy::ApiKey;
+    let (mut primary, mut secondary) = credential_pair();
     primary.models[0].pricing = Some(TokenPricing {
         input_per_million: Some(1.0),
         ..Default::default()
@@ -2627,16 +2617,7 @@ fn a_fallback_uses_its_explicit_credential_and_reports_the_actual_profile() {
         input_per_million: Some(2.0),
         ..Default::default()
     });
-    let http = ScriptedTransport::new(vec![
-        (
-            "https://one.test",
-            Err(LlmError::Overloaded {
-                message: "busy".into(),
-                native_retry_base_eligible: false,
-            }),
-        ),
-        ("https://two.test", Ok(200)),
-    ]);
+    let http = overloaded_primary();
     let client = client(&[primary, secondary], http.clone());
     let opts = RequestOptions {
         credential: Some(Secret::new("primary-secret".to_owned())),

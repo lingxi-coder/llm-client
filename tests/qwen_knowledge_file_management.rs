@@ -1,6 +1,7 @@
-use async_trait::async_trait;
-use bytes::Bytes;
-use futures::StreamExt;
+#[path = "support/knowledge_http.rs"]
+mod knowledge_http;
+
+use knowledge_http::{Mock, Reply};
 use lingxi_llm_client::{
     protocol::{LlmError, Secret},
     providers::qwen::knowledge::{
@@ -9,58 +10,15 @@ use lingxi_llm_client::{
         QwenKnowledgeFileTagUpdateRequest, QwenKnowledgeRegion, QwenKnowledgeScope,
         QwenKnowledgeService,
     },
-    transport::{HttpRequest, StreamResponse, Transport},
 };
 use serde_json::{json, Value};
-use std::{collections::VecDeque, sync::Mutex};
 
-enum MockReply {
-    Response { status: u16, body: Value },
-    Failure,
+fn mock_http(replies: impl IntoIterator<Item = Reply>) -> Mock {
+    Mock::new("header-qwen-file-1", replies)
 }
 
-struct Mock {
-    replies: Mutex<VecDeque<MockReply>>,
-    requests: Mutex<Vec<HttpRequest>>,
-}
-
-impl Mock {
-    fn new(replies: impl IntoIterator<Item = MockReply>) -> Self {
-        Self {
-            replies: Mutex::new(replies.into_iter().collect()),
-            requests: Mutex::new(Vec::new()),
-        }
-    }
-}
-
-#[async_trait]
-impl Transport for Mock {
-    async fn send(&self, request: HttpRequest) -> Result<StreamResponse, LlmError> {
-        self.requests.lock().unwrap().push(request);
-        match self
-            .replies
-            .lock()
-            .unwrap()
-            .pop_front()
-            .expect("unexpected HTTP request")
-        {
-            MockReply::Response { status, body } => {
-                let bytes = serde_json::to_vec(&body).unwrap();
-                Ok(StreamResponse {
-                    status,
-                    headers: vec![("x-request-id".into(), "header-qwen-file-1".into())],
-                    body: futures::stream::once(async move { Ok(Bytes::from(bytes)) }).boxed(),
-                })
-            }
-            MockReply::Failure => Err(LlmError::TransportTimeout {
-                message: "mock timeout after request dispatch".into(),
-            }),
-        }
-    }
-}
-
-fn response(status: u16, body: Value) -> MockReply {
-    MockReply::Response { status, body }
+fn response(status: u16, body: Value) -> Reply {
+    Reply::Response { status, body }
 }
 
 fn success(data: Value) -> Value {
@@ -104,7 +62,7 @@ fn file_row(file_id: &str, file_name: &str) -> Value {
 
 #[tokio::test]
 async fn list_files_uses_the_documented_post_body_and_preserves_native_rows() {
-    let mock = Mock::new([response(
+    let mock = mock_http([response(
         200,
         success(json!({
             "hasNext":false,
@@ -162,7 +120,7 @@ async fn list_files_uses_the_documented_post_body_and_preserves_native_rows() {
 
 #[tokio::test]
 async fn list_files_advances_cursor_and_rejects_nonprogressing_pages() {
-    let mock = Mock::new([
+    let mock = mock_http([
         response(
             200,
             success(json!({
@@ -239,7 +197,7 @@ async fn list_files_requires_progress_when_has_next_and_rejects_duplicate_page_i
             ]
         }),
     ] {
-        let mock = Mock::new([response(200, success(data))]);
+        let mock = mock_http([response(200, success(data))]);
         let service = service(&mock, QwenKnowledgeRegion::Beijing, "account-1");
         assert!(matches!(
             service
@@ -252,7 +210,7 @@ async fn list_files_requires_progress_when_has_next_and_rejects_duplicate_page_i
         ));
     }
 
-    let mock = Mock::new([response(
+    let mock = mock_http([response(
         200,
         success(json!({"hasNext":true,"nextToken":"cursor-1","fileList":[]})),
     )]);
@@ -270,7 +228,7 @@ async fn list_files_requires_progress_when_has_next_and_rejects_duplicate_page_i
 
 #[tokio::test]
 async fn delete_file_uses_scoped_file_id_and_accepts_documented_empty_data() {
-    let mock = Mock::new([response(200, success(json!({})))]);
+    let mock = mock_http([response(200, success(json!({})))]);
     let service = service(&mock, QwenKnowledgeRegion::Beijing, "account-1");
     let file = service.scope().file_ref("file_abc123_1").unwrap();
     let result = service
@@ -297,7 +255,7 @@ async fn delete_file_uses_scoped_file_id_and_accepts_documented_empty_data() {
 
 #[tokio::test]
 async fn delete_file_preserves_confirmed_status_and_marks_mismatched_success_unknown() {
-    let mock = Mock::new([
+    let mock = mock_http([
         response(
             200,
             success(json!({"fileId":"file_abc123_1","status":"DELETED"})),
@@ -330,7 +288,7 @@ async fn delete_file_preserves_confirmed_status_and_marks_mismatched_success_unk
 
 #[tokio::test]
 async fn batch_update_tags_encodes_mode_and_preserves_per_file_results() {
-    let mock = Mock::new([response(
+    let mock = mock_http([response(
         200,
         success(json!({
             "results":[
@@ -380,7 +338,7 @@ async fn batch_update_tags_encodes_mode_and_preserves_per_file_results() {
 
 #[tokio::test]
 async fn batch_update_tags_accepts_documented_empty_data_and_omits_optional_mode() {
-    let mock = Mock::new([response(200, success(json!({})))]);
+    let mock = mock_http([response(200, success(json!({})))]);
     let service = service(&mock, QwenKnowledgeRegion::Beijing, "account-1");
     let file = service.scope().file_ref("file_abc123_1").unwrap();
     let request = QwenKnowledgeFileTagUpdateRequest::new([QwenKnowledgeFileTagUpdate::new(
@@ -402,7 +360,7 @@ async fn batch_update_tags_accepts_documented_empty_data_and_omits_optional_mode
 
 #[tokio::test]
 async fn mutations_preflight_scopes_limits_and_uncertain_dispatch_without_retry() {
-    let mock = Mock::new([MockReply::Failure]);
+    let mock = mock_http([Reply::Timeout("mock timeout after request dispatch")]);
     let service = service(&mock, QwenKnowledgeRegion::Beijing, "account-1");
     let foreign = scope(
         QwenKnowledgeRegion::Beijing,
@@ -461,7 +419,7 @@ async fn mutations_preflight_scopes_limits_and_uncertain_dispatch_without_retry(
 
 #[tokio::test]
 async fn batch_tag_preflight_enforces_each_documented_limit_without_io() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = service(&mock, QwenKnowledgeRegion::Beijing, "account-1");
     let file = service.scope().file_ref("file_abc123_1").unwrap();
     let requests = [
@@ -491,7 +449,7 @@ async fn batch_tag_preflight_enforces_each_documented_limit_without_io() {
 
 #[tokio::test]
 async fn unsupported_region_fails_before_file_management_io() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = service(&mock, QwenKnowledgeRegion::Singapore, "account-sg");
     let file = service.scope().file_ref("file_abc123_1").unwrap();
     let error = service

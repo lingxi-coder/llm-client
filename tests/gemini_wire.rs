@@ -4,18 +4,21 @@
 //! Gate 31 on this family is the surprising one: a prompt over the context
 //! window arrives as HTTP 400 `INVALID_ARGUMENT`, not 413.
 
+#[path = "support/wire_inputs.rs"]
+mod wire_inputs;
+use wire_inputs::{body, request, route, tool_exchange, user};
+
 #[path = "support/wire_api.rs"]
 mod wire_api;
 
 use lingxi_llm_client::codecs::gemini::classify_error;
 use lingxi_llm_client::protocol::{
-    ChatRequest, ContentBlock, ConversationMessage, FailoverTriggers, JsonPayload, LlmError,
-    MessageRole, ModelCapabilitySupport, ProviderId, ProviderProfile, StopReason, StreamEvent,
-    SystemBlock, ToolChoice, ToolSpec, ToolUseId, Usage,
+    ChatRequest, ContentBlock, ConversationMessage, JsonPayload, LlmError, MessageRole,
+    ProviderProfile, StopReason, StreamEvent, SystemBlock, ToolSpec, ToolUseId, Usage,
 };
 use lingxi_llm_client::{
-    AzureOpenAiCodec, FoundryClaudeCodec, GeminiCodec, PricingModelRef, RequestOptions,
-    ResolvedRoute, VertexClaudeCodec, VertexGeminiCodec, WireCodec,
+    AzureOpenAiCodec, FoundryClaudeCodec, GeminiCodec, RequestOptions, VertexClaudeCodec,
+    VertexGeminiCodec, WireCodec,
 };
 use serde_json::{json, Value};
 
@@ -34,63 +37,6 @@ fn profile(protocol: &str, base: &str, extra: Value) -> ProviderProfile {
         }
     }
     serde_json::from_value(v).unwrap()
-}
-
-fn route() -> ResolvedRoute {
-    ResolvedRoute {
-        provider_id: ProviderId::new("acme"),
-        profile_name: "acme".to_owned(),
-        request_model: "wire-m".to_owned(),
-        display_model: "m".to_owned(),
-        pricing_model: PricingModelRef {
-            pricing_provider_id: ProviderId::new("acme"),
-            billing_model: "wire-m".to_owned(),
-            request_model: "wire-m".to_owned(),
-            display_model: "m".to_owned(),
-        },
-        capability_support: ModelCapabilitySupport::default(),
-        connection_chain: vec![],
-        failover: FailoverTriggers::default(),
-    }
-}
-
-fn request(messages: Vec<ConversationMessage>) -> ChatRequest {
-    ChatRequest {
-        prompt_cache: Default::default(),
-        output_format: Default::default(),
-        controls: Default::default(),
-        service_tier: None,
-        model: "m".to_owned(),
-        model_source: None,
-        native_options: Vec::new(),
-        hosted_tools: vec![],
-        continuation: None,
-        system: vec![],
-        messages,
-        tools: vec![],
-        tool_choice: ToolChoice::Auto,
-        max_tokens: None,
-        temperature: None,
-        thinking: None,
-        stop_sequences: vec![],
-        metadata: lingxi_llm_client::protocol::JsonPayload::default(),
-    }
-}
-
-fn user(text: &str) -> ConversationMessage {
-    ConversationMessage {
-        native_options: Vec::new(),
-        role: MessageRole::User,
-        content: vec![ContentBlock::Text {
-            text: text.to_owned(),
-            thought_signature: None,
-            citations: None,
-        }],
-    }
-}
-
-fn body(http: &lingxi_llm_client::HttpRequest) -> Value {
-    serde_json::from_slice(&http.body).unwrap()
 }
 
 fn encode(
@@ -169,36 +115,7 @@ fn streaming_and_non_streaming_are_different_urls_not_a_body_flag() {
 
 #[test]
 fn a_tool_result_is_encoded_under_the_functions_name_not_the_call_id() {
-    let req = request(vec![
-        ConversationMessage {
-            native_options: Vec::new(),
-            role: MessageRole::Assistant,
-            content: vec![ContentBlock::ToolUse {
-                id: ToolUseId::new("call-1"),
-                name: "read_file".to_owned(),
-                input: lingxi_llm_client::protocol::JsonPayload::parse(
-                    &json!({"path": "a"}).to_string(),
-                )
-                .unwrap(),
-                provider_id: None,
-                caller: None,
-                toolset_name: None,
-                thought_signature: None,
-            }],
-        },
-        ConversationMessage {
-            native_options: Vec::new(),
-            role: MessageRole::User,
-            content: vec![ContentBlock::ToolResult {
-                cache_reference: None,
-                tool_use_id: ToolUseId::new("call-1"),
-                content: lingxi_llm_client::protocol::JsonPayload::string("contents"),
-                is_error: Some(false),
-                blocks: None,
-                toolset_name: None,
-            }],
-        },
-    ]);
+    let req = request(tool_exchange("read_file").into());
 
     let b = body(&encode(
         &GeminiCodec,

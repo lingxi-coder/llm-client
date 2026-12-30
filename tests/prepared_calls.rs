@@ -6,7 +6,8 @@ use lingxi_llm_client::{
         AuthStrategy, ChatRequest, ContentBlock, ConversationMessage, JsonPayload, LlmError,
         MessageRole, ProviderProfile, Region, Secret, UsageState,
     },
-    HttpRequest, LlmClientBuilder, RequestMode, RequestOptions, StreamResponse, Transport,
+    HttpRequest, LlmClient, LlmClientBuilder, PreparedCall, RequestDraft, RequestMode,
+    RequestOptions, StreamResponse, Transport,
 };
 use serde_json::json;
 use std::sync::{
@@ -55,6 +56,26 @@ fn profiles(protocol: &str) -> Vec<ProviderProfile> {
 fn request() -> ChatRequest {
     serde_json::from_value(json!({"model":"test", "messages":[]})).unwrap()
 }
+
+async fn complete_draft(client: &LlmClient, input: &ChatRequest) -> RequestDraft {
+    client
+        .prepare_draft_on(
+            "primary",
+            input,
+            &RequestOptions::default(),
+            RequestMode::Complete,
+        )
+        .await
+        .unwrap()
+}
+
+async fn prepare_primary(client: &LlmClient, mode: RequestMode) -> PreparedCall {
+    client
+        .prepare_on("primary", &request(), &RequestOptions::default(), mode)
+        .await
+        .unwrap()
+}
+
 fn request_with_lone_surrogate() -> ChatRequest {
     let mut request = request();
     request.messages.push(ConversationMessage {
@@ -148,15 +169,7 @@ async fn sdk_carried_utf16_replays_on_prepared_and_normal_generation_paths() {
             .with_region(Region::International)
             .build()
             .unwrap();
-        let draft = client
-            .prepare_draft_on(
-                "primary",
-                &request,
-                &RequestOptions::default(),
-                RequestMode::Complete,
-            )
-            .await
-            .unwrap();
+        let draft = complete_draft(&client, &request).await;
         let draft_body = std::str::from_utf8(&draft.request().body).unwrap();
         assert!(
             draft_body.contains("\\ud800"),
@@ -249,15 +262,7 @@ async fn decoded_anthropic_text_replays_with_exact_units_on_the_next_request() {
     ));
 
     first_request.messages.push(response.message);
-    let draft = client
-        .prepare_draft_on(
-            "primary",
-            &first_request,
-            &RequestOptions::default(),
-            RequestMode::Complete,
-        )
-        .await
-        .unwrap();
+    let draft = complete_draft(&client, &first_request).await;
     let draft_body = std::str::from_utf8(&draft.request().body).unwrap();
     assert_eq!(draft_body.matches("\\ud800").count(), 2, "{draft_body}");
     assert!(!draft_body.contains("utf16_code_units"), "{draft_body}");
@@ -513,15 +518,7 @@ async fn selected_prices_survive_removing_the_profile_during_an_attempt() {
             .as_nanos()
     ));
     manager.set_config_dir(&directory).await.unwrap();
-    let prepared = client
-        .prepare_on(
-            "primary",
-            &request(),
-            &RequestOptions::default(),
-            RequestMode::Complete,
-        )
-        .await
-        .unwrap();
+    let prepared = prepare_primary(&client, RequestMode::Complete).await;
     let prices = prepared.pricing_snapshot();
     manager.remove_provider("primary").await.unwrap();
     let usage = UsageReport::measured(
@@ -591,15 +588,8 @@ async fn check_websocket_event_framing(multiline: bool) {
         sent: sent.clone(),
         multiline,
     };
-    let received = client
-        .prepare_on(
-            "primary",
-            &request(),
-            &RequestOptions::default(),
-            RequestMode::Stream,
-        )
+    let received = prepare_primary(&client, RequestMode::Stream)
         .await
-        .unwrap()
         .dispatch_websocket_once(&mut socket)
         .await
         .unwrap();
@@ -628,15 +618,7 @@ async fn prepare_sends_nothing_and_failed_dispatch_never_fails_over() {
         .with_region(Region::International)
         .build()
         .unwrap();
-    let prepared = client
-        .prepare_on(
-            "primary",
-            &request(),
-            &RequestOptions::default(),
-            RequestMode::Complete,
-        )
-        .await
-        .unwrap();
+    let prepared = prepare_primary(&client, RequestMode::Complete).await;
     assert_eq!(http.sends.load(Ordering::SeqCst), 0);
     assert_eq!(prepared.profile().profile_name, "primary");
     let received = prepared.dispatch_once().await.unwrap();
@@ -661,15 +643,8 @@ async fn bad_tool_json_cannot_erase_complete_usage() {
         .with_region(Region::International)
         .build()
         .unwrap();
-    let response = client
-        .prepare_on(
-            "primary",
-            &request(),
-            &RequestOptions::default(),
-            RequestMode::Complete,
-        )
+    let response = prepare_primary(&client, RequestMode::Complete)
         .await
-        .unwrap()
         .dispatch_once()
         .await
         .unwrap()
@@ -693,15 +668,8 @@ async fn error_status_still_exposes_usage_and_actual_tier() {
         .with_region(Region::International)
         .build()
         .unwrap();
-    let response = client
-        .prepare_on(
-            "primary",
-            &request(),
-            &RequestOptions::default(),
-            RequestMode::Complete,
-        )
+    let response = prepare_primary(&client, RequestMode::Complete)
         .await
-        .unwrap()
         .dispatch_once()
         .await
         .unwrap()
@@ -723,15 +691,8 @@ async fn usage_only_frame_returns_before_next_frame_or_cancellation() {
         .with_region(Region::International)
         .build()
         .unwrap();
-    let received = client
-        .prepare_on(
-            "primary",
-            &request(),
-            &RequestOptions::default(),
-            RequestMode::Stream,
-        )
+    let received = prepare_primary(&client, RequestMode::Stream)
         .await
-        .unwrap()
         .dispatch_once()
         .await
         .unwrap();
@@ -759,15 +720,8 @@ async fn error_frame_retains_usage_before_terminating() {
         .with_region(Region::International)
         .build()
         .unwrap();
-    let received = client
-        .prepare_on(
-            "primary",
-            &request(),
-            &RequestOptions::default(),
-            RequestMode::Stream,
-        )
+    let received = prepare_primary(&client, RequestMode::Stream)
         .await
-        .unwrap()
         .dispatch_once()
         .await
         .unwrap();
@@ -816,15 +770,8 @@ async fn chat_array_text_is_preserved_and_missing_arguments_are_rejected() {
             .with_region(Region::International)
             .build()
             .unwrap();
-        let result = client
-            .prepare_on(
-                "primary",
-                &request(),
-                &RequestOptions::default(),
-                RequestMode::Complete,
-            )
+        let result = prepare_primary(&client, RequestMode::Complete)
             .await
-            .unwrap()
             .dispatch_once()
             .await
             .unwrap()
@@ -864,15 +811,7 @@ async fn draft_is_signed_only_after_final_exact_bytes_and_dispatch_marker_can_re
     let mut builder = LlmClientBuilder::with_transport(http.clone(), &profiles);
     builder.register_authenticator(AuthStrategy::Bearer, Arc::new(BodySigner));
     let client = builder.with_region(Region::International).build().unwrap();
-    let mut draft = client
-        .prepare_draft_on(
-            "primary",
-            &request(),
-            &RequestOptions::default(),
-            RequestMode::Complete,
-        )
-        .await
-        .unwrap();
+    let mut draft = complete_draft(&client, &request()).await;
     assert!(!draft
         .request()
         .headers
@@ -993,15 +932,7 @@ async fn final_body_controls_and_exact_utf16_cannot_silently_price_fast_as_stand
         .with_region(Region::International)
         .build()
         .unwrap();
-    let mut draft = client
-        .prepare_draft_on(
-            "primary",
-            &request(),
-            &RequestOptions::default(),
-            RequestMode::Complete,
-        )
-        .await
-        .unwrap();
+    let mut draft = complete_draft(&client, &request()).await;
     draft
         .set_json_body(
             JsonPayload::from_generated_value(&json!({
@@ -1053,15 +984,7 @@ async fn native_client_request_id_uses_seal_and_fetch_fallback_stages() {
         .with_region(Region::International)
         .build()
         .unwrap();
-    let mut direct_draft = direct_client
-        .prepare_draft_on(
-            "primary",
-            &request(),
-            &RequestOptions::default(),
-            RequestMode::Complete,
-        )
-        .await
-        .unwrap();
+    let mut direct_draft = complete_draft(&direct_client, &request()).await;
     direct_draft
         .set_native_anthropic_request_header_facts(NativeAnthropicRequestHeaderFacts {
             protocol: ProtocolFamily::AnthropicMessages,
@@ -1098,15 +1021,7 @@ async fn native_client_request_id_uses_seal_and_fetch_fallback_stages() {
         .with_region(Region::International)
         .build()
         .unwrap();
-    let mut aws_draft = aws_client
-        .prepare_draft_on(
-            "primary",
-            &request(),
-            &RequestOptions::default(),
-            RequestMode::Complete,
-        )
-        .await
-        .unwrap();
+    let mut aws_draft = complete_draft(&aws_client, &request()).await;
     aws_draft
         .set_native_anthropic_request_header_facts(NativeAnthropicRequestHeaderFacts {
             protocol: ProtocolFamily::AnthropicMessages,
@@ -1152,15 +1067,7 @@ async fn native_client_request_id_preserves_empty_caller_header_and_custom_route
         .with_region(Region::International)
         .build()
         .unwrap();
-    let mut draft = client
-        .prepare_draft_on(
-            "primary",
-            &request(),
-            &RequestOptions::default(),
-            RequestMode::Complete,
-        )
-        .await
-        .unwrap();
+    let mut draft = complete_draft(&client, &request()).await;
     draft
         .request_mut()
         .headers
@@ -1260,15 +1167,7 @@ async fn native_traceparent_is_inserted_after_the_per_attempt_gate() {
         .with_region(Region::International)
         .build()
         .unwrap();
-    let mut draft = client
-        .prepare_draft_on(
-            "primary",
-            &request(),
-            &RequestOptions::default(),
-            RequestMode::Complete,
-        )
-        .await
-        .unwrap();
+    let mut draft = complete_draft(&client, &request()).await;
     draft
         .set_native_anthropic_request_header_facts(NativeAnthropicRequestHeaderFacts {
             protocol: ProtocolFamily::AnthropicMessages,
@@ -1453,15 +1352,7 @@ async fn draft_body_reorder_retains_exact_arguments_by_call_identity() {
         })
         .collect(),
     ));
-    let mut draft = client
-        .prepare_draft_on(
-            "primary",
-            &input,
-            &RequestOptions::default(),
-            RequestMode::Complete,
-        )
-        .await
-        .unwrap();
+    let mut draft = complete_draft(&client, &input).await;
     let body = swap_two_source_array_items(
         &draft.semantic_body_source().unwrap(),
         "/messages/0/content",
@@ -1530,15 +1421,7 @@ async fn draft_body_reorder_retains_exact_schemas_by_tool_name() {
         };
         input.tools.push(tool);
     }
-    let mut draft = client
-        .prepare_draft_on(
-            "primary",
-            &input,
-            &RequestOptions::default(),
-            RequestMode::Complete,
-        )
-        .await
-        .unwrap();
+    let mut draft = complete_draft(&client, &input).await;
     let body = swap_two_source_array_items(&draft.semantic_body_source().unwrap(), "/tools");
     draft.request_mut().body = serde_json::to_vec(&body).unwrap().into();
     let source = draft.semantic_body_source().unwrap();
@@ -1580,15 +1463,7 @@ async fn output_budget_is_resolved_on_selected_connection_and_draft_cannot_overr
         assert_eq!(input.max_tokens, Some(8000));
     }
     input.max_tokens = None;
-    let mut draft = client
-        .prepare_draft_on(
-            "primary",
-            &input,
-            &RequestOptions::default(),
-            RequestMode::Complete,
-        )
-        .await
-        .unwrap();
+    let mut draft = complete_draft(&client, &input).await;
     let mut body: serde_json::Value = serde_json::from_slice(&draft.request().body).unwrap();
     assert!(body.get("max_tokens").is_none());
     body["max_tokens"] = json!(100);

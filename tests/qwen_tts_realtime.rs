@@ -1,9 +1,15 @@
+#[path = "support/speech_peer.rs"]
+mod speech_peer;
+use speech_peer::FakePeer;
+
+#[path = "support/qwen_speech.rs"]
+mod qwen_speech;
+
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::{
     channel::{mpsc, oneshot},
-    stream::BoxStream,
-    Stream, StreamExt,
+    StreamExt,
 };
 use lingxi_llm_client::{
     client::RequestOptions,
@@ -19,16 +25,13 @@ use lingxi_llm_client::{
         RealtimeSink, RealtimeTransport,
     },
 };
+use qwen_speech::{assert_client_event_ids_are_unique_uuids, header, EofCountingStream, Incoming};
 use serde_json::{json, Value};
 use std::{
-    pin::Pin,
     sync::atomic::{AtomicUsize, Ordering},
     sync::{Arc, Mutex},
-    task::{Context, Poll},
     time::Duration,
 };
-
-type Incoming = Result<RealtimeFrame, RealtimeError>;
 
 struct Shared {
     outbound: Mutex<Vec<Value>>,
@@ -60,10 +63,6 @@ struct FakeTransport {
     finish_send_release: Mutex<Option<oneshot::Receiver<()>>>,
 }
 
-struct FakePeer {
-    shared: Arc<Shared>,
-}
-
 struct FakeSink {
     shared: Arc<Shared>,
     auto_update_ack: bool,
@@ -74,29 +73,6 @@ struct FakeSink {
     send_release: Option<oneshot::Receiver<()>>,
     close_release: Option<oneshot::Receiver<()>>,
     finish_send_release: Option<oneshot::Receiver<()>>,
-}
-
-struct EofCountingStream {
-    inner: BoxStream<'static, Incoming>,
-    eof_poll_count: Arc<AtomicUsize>,
-    ended: bool,
-}
-
-impl Stream for EofCountingStream {
-    type Item = Incoming;
-
-    fn poll_next(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let this = self.get_mut();
-        assert!(!this.ended, "fake inbound stream polled after EOF");
-        match this.inner.as_mut().poll_next(context) {
-            Poll::Ready(None) => {
-                this.ended = true;
-                this.eof_poll_count.fetch_add(1, Ordering::SeqCst);
-                Poll::Ready(None)
-            }
-            result => result,
-        }
-    }
 }
 
 fn fake_transport() -> (Arc<FakeTransport>, FakePeer) {
@@ -306,26 +282,26 @@ impl RealtimeSink for FakeSink {
                 {
                     session["language_type"] = json!(language);
                 }
-                self.respond(json!({
+                self.shared.respond(json!({
                     "event_id": "event-session-updated",
                     "type": "session.updated",
                     "session": session
                 }));
             }
             Some("session.finish") if self.auto_finish => {
-                self.respond(session_finished());
+                self.shared.respond(session_finished());
                 self.shared.inbound_sender.lock().unwrap().take();
             }
             Some("input_text_buffer.commit") => {
-                self.respond(json!({
+                self.shared.respond(json!({
                     "event_id": "event-buffer-committed",
                     "type": "input_text_buffer.committed",
                     "item_id": "user-item-1"
                 }));
-                self.respond(response_created("resp-commit"));
+                self.shared.respond(response_created("resp-commit"));
             }
             Some("input_text_buffer.clear") => {
-                self.respond(json!({
+                self.shared.respond(json!({
                     "event_id": "event-buffer-cleared",
                     "type": "input_text_buffer.cleared"
                 }));
@@ -356,57 +332,7 @@ impl RealtimeSink for FakeSink {
     }
 }
 
-impl FakeSink {
-    fn respond(&self, event: Value) {
-        let sender = self.shared.inbound_sender.lock().unwrap().clone();
-        if let Some(sender) = sender {
-            let _ = sender.unbounded_send(Ok(RealtimeFrame::text(event.to_string())));
-        }
-    }
-}
-
 impl FakePeer {
-    fn respond(&self, event: Value) {
-        let sender = self.shared.inbound_sender.lock().unwrap().clone();
-        if let Some(sender) = sender {
-            let _ = sender.unbounded_send(Ok(RealtimeFrame::text(event.to_string())));
-        }
-    }
-
-    fn fail_inbound(&self, message: &str) {
-        let sender = self.shared.inbound_sender.lock().unwrap().clone();
-        if let Some(sender) = sender {
-            let _ = sender.unbounded_send(Err(RealtimeError::Transport {
-                message: message.to_owned(),
-            }));
-        }
-    }
-
-    fn close_inbound(&self) {
-        self.shared.inbound_sender.lock().unwrap().take();
-    }
-
-    fn outbound(&self) -> Vec<Value> {
-        self.shared.outbound.lock().unwrap().clone()
-    }
-
-    fn connect_request(&self) -> RealtimeConnectRequest {
-        self.shared
-            .connect_request
-            .lock()
-            .unwrap()
-            .clone()
-            .expect("fake transport request captured")
-    }
-
-    fn connect_count(&self) -> usize {
-        *self.shared.connect_count.lock().unwrap()
-    }
-
-    fn close_count(&self) -> usize {
-        *self.shared.close_count.lock().unwrap()
-    }
-
     fn send_pending(&self) -> bool {
         *self.shared.send_pending.lock().unwrap()
     }
@@ -523,45 +449,6 @@ fn configured_request(mode: QwenTtsRealtimeMode) -> QwenTtsRealtimeRequest {
 
 fn sent_json(peer: &FakePeer) -> Vec<Value> {
     peer.outbound()
-}
-
-fn assert_client_event_ids_are_unique_uuids(events: &[Value]) {
-    let ids = events
-        .iter()
-        .map(|event| {
-            let id = event["event_id"]
-                .as_str()
-                .expect("each client event includes event_id");
-            assert!(is_uuid(id), "client event_id must be a UUID: {id}");
-            id
-        })
-        .collect::<Vec<_>>();
-    for (index, id) in ids.iter().enumerate() {
-        assert!(
-            !ids[index + 1..].contains(id),
-            "client event IDs must be unique within the WebSocket session"
-        );
-    }
-}
-
-fn is_uuid(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 36
-        && bytes.iter().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                *byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
-}
-
-fn header<'a>(request: &'a RealtimeConnectRequest, name: &str) -> Option<&'a str> {
-    request
-        .headers
-        .iter()
-        .find(|(header, _)| header.eq_ignore_ascii_case(name))
-        .map(|(_, value)| value.as_str())
 }
 
 fn audio_delta(response_id: &str, item_id: &str, delta: &str) -> Value {

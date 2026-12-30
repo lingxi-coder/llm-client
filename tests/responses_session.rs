@@ -107,6 +107,17 @@ fn options(scope: &str, credential: &str) -> RequestOptions {
         ..Default::default()
     }
 }
+async fn stream_draft(
+    client: &LlmClient,
+    request: &ChatRequest,
+    options: &RequestOptions,
+) -> RequestDraft {
+    client
+        .prepare_draft_on("primary", request, options, RequestMode::Stream)
+        .await
+        .unwrap()
+}
+
 async fn run(
     client: &LlmClient,
     profile: &str,
@@ -253,10 +264,7 @@ async fn custom_authentication_changes_and_failures_invalidate_connection() {
         .get("previous_response_id")
         .is_none());
     *auth.value.lock().unwrap() = None;
-    let mut draft = client
-        .prepare_draft_on("primary", &request(), &options, RequestMode::Stream)
-        .await
-        .unwrap();
+    let mut draft = stream_draft(&client, &request(), &options).await;
     assert!(session.prepare(&mut draft, false, false).await.is_err());
     assert_eq!(http.closes.load(Ordering::SeqCst), 2);
     assert!(session.last_response_id().is_none());
@@ -286,15 +294,7 @@ async fn changing_accounts_resets_http_fallback() {
     http.reject_next_upgrade.store(1, Ordering::SeqCst);
     let client = client(http.clone(), profile());
     let mut session = ResponsesSession::new();
-    let mut draft = client
-        .prepare_draft_on(
-            "primary",
-            &request(),
-            &options("account-a", "key-a"),
-            RequestMode::Stream,
-        )
-        .await
-        .unwrap();
+    let mut draft = stream_draft(&client, &request(), &options("account-a", "key-a")).await;
     session.prepare(&mut draft, false, true).await.unwrap();
     assert!(session.fallback_to_http());
     run(
@@ -314,15 +314,7 @@ async fn old_response_observer_cannot_repopulate_a_new_accounts_state() {
     let http = Arc::new(RecordingTransport::default());
     let client = client(http.clone(), profile());
     let mut session = ResponsesSession::new();
-    let mut draft = client
-        .prepare_draft_on(
-            "primary",
-            &request(),
-            &options("account-a", "key-a"),
-            RequestMode::Stream,
-        )
-        .await
-        .unwrap();
+    let mut draft = stream_draft(&client, &request(), &options("account-a", "key-a")).await;
     session.prepare(&mut draft, false, false).await.unwrap();
     let old_received = session
         .dispatch(draft.seal().await.unwrap(), || Ok(()))
@@ -346,26 +338,10 @@ async fn dispatch_rejects_an_old_preparation_without_consuming_the_current_one()
     let http = Arc::new(RecordingTransport::default());
     let client = client(http.clone(), profile());
     let mut session = ResponsesSession::new();
-    let mut first = client
-        .prepare_draft_on(
-            "primary",
-            &request(),
-            &options("account-a", "key-a"),
-            RequestMode::Stream,
-        )
-        .await
-        .unwrap();
+    let mut first = stream_draft(&client, &request(), &options("account-a", "key-a")).await;
     session.prepare(&mut first, false, false).await.unwrap();
     let first = first.seal().await.unwrap();
-    let mut second = client
-        .prepare_draft_on(
-            "primary",
-            &request(),
-            &options("account-b", "key-b"),
-            RequestMode::Stream,
-        )
-        .await
-        .unwrap();
+    let mut second = stream_draft(&client, &request(), &options("account-b", "key-b")).await;
     session.prepare(&mut second, false, false).await.unwrap();
     let second = second.seal().await.unwrap();
     assert!(matches!(
@@ -384,15 +360,7 @@ async fn dispatch_rejects_drafts_mutated_after_session_preparation() {
     let http = Arc::new(RecordingTransport::default());
     let client = client(http.clone(), profile());
     let mut session = ResponsesSession::new();
-    let mut draft = client
-        .prepare_draft_on(
-            "primary",
-            &request(),
-            &options("account-a", "key-a"),
-            RequestMode::Stream,
-        )
-        .await
-        .unwrap();
+    let mut draft = stream_draft(&client, &request(), &options("account-a", "key-a")).await;
     session.prepare(&mut draft, false, false).await.unwrap();
     draft.request_mut().url = "https://other.test/v1/responses".into();
     assert!(matches!(
@@ -413,15 +381,7 @@ async fn cached_http_fallback_still_rejects_websocket_only_prewarm() {
     let client = client(http.clone(), profile());
     let mut session = ResponsesSession::new();
     for _ in 0..2 {
-        let mut draft = client
-            .prepare_draft_on(
-                "primary",
-                &request(),
-                &options("account", "key"),
-                RequestMode::Stream,
-            )
-            .await
-            .unwrap();
+        let mut draft = stream_draft(&client, &request(), &options("account", "key")).await;
         assert!(session.prepare(&mut draft, true, false).await.is_err());
         assert!(session.fallback_to_http());
         // A rejected preparation must not leave a dispatchable binding.
@@ -434,15 +394,7 @@ async fn cached_http_fallback_still_rejects_websocket_only_prewarm() {
     }
     assert_eq!(http.handshakes.lock().unwrap().len(), 1);
     assert!(http.sent.lock().unwrap().is_empty());
-    let mut allowed = client
-        .prepare_draft_on(
-            "primary",
-            &request(),
-            &options("account", "key"),
-            RequestMode::Stream,
-        )
-        .await
-        .unwrap();
+    let mut allowed = stream_draft(&client, &request(), &options("account", "key")).await;
     assert!(session.prepare(&mut allowed, false, true).await.is_ok());
 }
 
@@ -454,10 +406,7 @@ async fn trace_header_changes_preserve_connection_and_continuation() {
         let mut session = ResponsesSession::new();
         let options = options("account-a", "key-a");
         for (index, trace) in ["request-1", "request-2"].into_iter().enumerate() {
-            let mut draft = client
-                .prepare_draft_on("primary", &request(), &options, RequestMode::Stream)
-                .await
-                .unwrap();
+            let mut draft = stream_draft(&client, &request(), &options).await;
             draft
                 .request_mut()
                 .headers
@@ -550,10 +499,7 @@ async fn explicit_transport_replacement_rebinds_before_dispatch() {
     let options = options("account", "key");
     let mut session = ResponsesSession::new();
     run(&client, "primary", &request(), &options, &mut session).await;
-    let mut draft = client
-        .prepare_draft_on("primary", &request(), &options, RequestMode::Stream)
-        .await
-        .unwrap();
+    let mut draft = stream_draft(&client, &request(), &options).await;
     session
         .prepare_using(&mut draft, false, false, Some(b.clone()))
         .await
@@ -577,10 +523,7 @@ async fn explicit_transport_replacement_rebinds_before_dispatch() {
         .get("previous_response_id")
         .is_none());
     // Changing the dispatch transport after preparation must fail before admission.
-    let mut draft = client
-        .prepare_draft_on("primary", &request(), &options, RequestMode::Stream)
-        .await
-        .unwrap();
+    let mut draft = stream_draft(&client, &request(), &options).await;
     session
         .prepare_using(&mut draft, false, false, Some(b.clone()))
         .await
@@ -604,16 +547,10 @@ async fn changing_transport_clears_cached_http_fallback() {
     let client = client(a.clone(), profile());
     let options = options("account", "key");
     let mut session = ResponsesSession::new();
-    let mut draft = client
-        .prepare_draft_on("primary", &request(), &options, RequestMode::Stream)
-        .await
-        .unwrap();
+    let mut draft = stream_draft(&client, &request(), &options).await;
     session.prepare(&mut draft, false, true).await.unwrap();
     assert!(session.fallback_to_http());
-    let mut next = client
-        .prepare_draft_on("primary", &request(), &options, RequestMode::Stream)
-        .await
-        .unwrap();
+    let mut next = stream_draft(&client, &request(), &options).await;
     session
         .prepare_using(&mut next, false, false, Some(b.clone()))
         .await
@@ -663,15 +600,7 @@ async fn http_fallback_uses_the_transport_selected_during_preparation() {
         .build()
         .unwrap();
     let mut session = ResponsesSession::new();
-    let mut draft = client
-        .prepare_draft_on(
-            "primary",
-            &request(),
-            &options("account", "key"),
-            RequestMode::Stream,
-        )
-        .await
-        .unwrap();
+    let mut draft = stream_draft(&client, &request(), &options("account", "key")).await;
     session
         .prepare_using(&mut draft, false, true, Some(selected.clone()))
         .await
@@ -771,15 +700,7 @@ async fn host_rewriting_the_body_before_preparation_keeps_the_session_binding() 
     let options = options("account-a", "key-a");
     let mut session = ResponsesSession::new();
     for _ in 0..2 {
-        let mut draft = client
-            .prepare_draft_on(
-                "primary",
-                &generation_request(),
-                &options,
-                RequestMode::Stream,
-            )
-            .await
-            .unwrap();
+        let mut draft = stream_draft(&client, &generation_request(), &options).await;
         // The host applies the route's body policy, reads the JSON, then writes
         // it back before the session prepares the draft.
         draft
@@ -803,15 +724,7 @@ async fn chatgpt_oauth_prewarm_applies_the_policy_and_keeps_the_binding() {
     let client = chatgpt_client(http.clone());
     let options = options("account-a", "key-a");
     let mut session = ResponsesSession::new();
-    let mut warm = client
-        .prepare_draft_on(
-            "primary",
-            &generation_request(),
-            &options,
-            RequestMode::Stream,
-        )
-        .await
-        .unwrap();
+    let mut warm = stream_draft(&client, &generation_request(), &options).await;
     session.prepare(&mut warm, true, false).await.unwrap();
     dispatch_and_drain(&mut session, warm).await;
     run(
@@ -858,15 +771,7 @@ async fn chatgpt_oauth_http_fallback_keeps_the_session_binding() {
     let transport = Arc::new(HttpFallback::default());
     let client = chatgpt_client(transport.clone());
     let mut session = ResponsesSession::new();
-    let mut draft = client
-        .prepare_draft_on(
-            "primary",
-            &generation_request(),
-            &options("account", "key"),
-            RequestMode::Stream,
-        )
-        .await
-        .unwrap();
+    let mut draft = stream_draft(&client, &generation_request(), &options("account", "key")).await;
     session.prepare(&mut draft, false, true).await.unwrap();
     assert!(session.fallback_to_http());
     let received = session

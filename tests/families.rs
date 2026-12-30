@@ -1,6 +1,10 @@
 //! Every protocol family has a codec, and the two wires that are not variants
 //! of the other seven behave the way their providers expect.
 
+#[path = "support/wire_inputs.rs"]
+mod wire_inputs;
+use wire_inputs::{body, request, route, tool_exchange, user};
+
 #[path = "support/wire_api.rs"]
 mod wire_api;
 
@@ -10,13 +14,13 @@ mod json_payload_fixture;
 use lingxi_llm_client::codecs::openai::{chat::OpenAiChatCodec, responses::OpenAiResponsesCodec};
 use lingxi_llm_client::framing::eventstream::crc32;
 use lingxi_llm_client::protocol::{
-    ChatRequest, ContentBlock, ContinuationRef, ConversationMessage, FailoverTriggers, LlmError,
-    MessageRole, ModelCapabilitySupport, ProtocolFamily, ProviderId, ProviderProfile, ResponseId,
-    StopReason, StreamEvent, SystemBlock, ToolChoice, ToolUseId, Usage,
+    ContentBlock, ContinuationRef, ConversationMessage, FailoverTriggers, LlmError, MessageRole,
+    ProtocolFamily, ProviderId, ProviderProfile, ResponseId, StopReason, StreamEvent, SystemBlock,
+    ToolUseId, Usage,
 };
 use lingxi_llm_client::{
-    AnthropicMessagesCodec, BedrockClaudeCodec, GeminiCodec, LlmClientBuilder, PricingModelRef,
-    RequestOptions, ResolvedRoute, VertexClaudeCodec, WireCodec,
+    AnthropicMessagesCodec, BedrockClaudeCodec, GeminiCodec, LlmClientBuilder, RequestOptions,
+    VertexClaudeCodec, WireCodec,
 };
 use serde_json::{json, Value};
 
@@ -50,63 +54,6 @@ fn continuation() -> ContinuationRef {
     }
 }
 
-fn route() -> ResolvedRoute {
-    ResolvedRoute {
-        provider_id: ProviderId::new("acme"),
-        profile_name: "acme".to_owned(),
-        request_model: "wire-m".to_owned(),
-        display_model: "m".to_owned(),
-        pricing_model: PricingModelRef {
-            pricing_provider_id: ProviderId::new("acme"),
-            billing_model: "wire-m".to_owned(),
-            request_model: "wire-m".to_owned(),
-            display_model: "m".to_owned(),
-        },
-        capability_support: ModelCapabilitySupport::default(),
-        connection_chain: vec![],
-        failover: FailoverTriggers::default(),
-    }
-}
-
-fn request(messages: Vec<ConversationMessage>) -> ChatRequest {
-    ChatRequest {
-        prompt_cache: Default::default(),
-        output_format: Default::default(),
-        controls: Default::default(),
-        service_tier: None,
-        model: "m".to_owned(),
-        model_source: None,
-        native_options: Vec::new(),
-        hosted_tools: vec![],
-        continuation: None,
-        system: vec![],
-        messages,
-        tools: vec![],
-        tool_choice: ToolChoice::Auto,
-        max_tokens: None,
-        temperature: None,
-        thinking: None,
-        stop_sequences: vec![],
-        metadata: lingxi_llm_client::protocol::JsonPayload::default(),
-    }
-}
-
-fn user(text: &str) -> ConversationMessage {
-    ConversationMessage {
-        native_options: Vec::new(),
-        role: MessageRole::User,
-        content: vec![ContentBlock::Text {
-            text: text.to_owned(),
-            thought_signature: None,
-            citations: None,
-        }],
-    }
-}
-
-fn body(http: &lingxi_llm_client::HttpRequest) -> Value {
-    serde_json::from_slice(&http.body).unwrap()
-}
-
 // --- the closed set --------------------------------------------------------
 
 #[test]
@@ -132,37 +79,8 @@ fn every_protocol_family_has_a_codec() {
 
 #[test]
 fn the_conversation_is_a_flat_list_of_items() {
-    let req = request(vec![
-        user("hi"),
-        ConversationMessage {
-            native_options: Vec::new(),
-            role: MessageRole::Assistant,
-            content: vec![ContentBlock::ToolUse {
-                id: ToolUseId::new("call-1"),
-                name: "read".to_owned(),
-                input: lingxi_llm_client::protocol::JsonPayload::parse(
-                    &json!({"path": "a"}).to_string(),
-                )
-                .unwrap(),
-                provider_id: None,
-                caller: None,
-                toolset_name: None,
-                thought_signature: None,
-            }],
-        },
-        ConversationMessage {
-            native_options: Vec::new(),
-            role: MessageRole::User,
-            content: vec![ContentBlock::ToolResult {
-                cache_reference: None,
-                tool_use_id: ToolUseId::new("call-1"),
-                content: lingxi_llm_client::protocol::JsonPayload::string("contents"),
-                is_error: Some(false),
-                blocks: None,
-                toolset_name: None,
-            }],
-        },
-    ]);
+    let [call, result] = tool_exchange("read");
+    let req = request(vec![user("hi"), call, result]);
 
     let http = OpenAiResponsesCodec
         .encode_request(

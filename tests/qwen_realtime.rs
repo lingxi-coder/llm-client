@@ -1,16 +1,12 @@
-use async_trait::async_trait;
+#[path = "support/realtime_peer.rs"]
+mod realtime_peer;
+
 use bytes::Bytes;
-use futures::{
-    channel::mpsc,
-    executor::block_on,
-    stream::{self, BoxStream},
-    StreamExt,
-};
+use futures::executor::block_on;
 use lingxi_llm_client::providers::google::live::GeminiLiveConfig;
 use lingxi_llm_client::providers::google::live::GeminiLiveSession;
 use lingxi_llm_client::providers::openai::realtime::OpenAiRealtimeCodec;
 use lingxi_llm_client::providers::qwen::realtime::QwenRealtimeConfig;
-use lingxi_llm_client::providers::qwen::realtime::QwenRealtimeEvent;
 use lingxi_llm_client::providers::qwen::realtime::QwenRealtimeModel;
 use lingxi_llm_client::providers::qwen::realtime::QwenRealtimeOutputMode;
 use lingxi_llm_client::providers::qwen::realtime::QwenRealtimeRegion;
@@ -19,6 +15,7 @@ use lingxi_llm_client::providers::qwen::realtime::QwenRealtimeScope;
 use lingxi_llm_client::providers::qwen::realtime::QwenRealtimeSession;
 use lingxi_llm_client::providers::qwen::realtime::QwenRealtimeTurnDetection;
 use lingxi_llm_client::providers::qwen::realtime::QwenRealtimeVideoMode;
+use lingxi_llm_client::providers::qwen::realtime::{QwenRealtimeEvent, QwenRealtimeEvents};
 use lingxi_llm_client::providers::xai::realtime::XaiRealtimeConfig;
 use lingxi_llm_client::providers::xai::realtime::XaiRealtimeSession;
 use lingxi_llm_client::providers::zhipu::realtime::GlmRealtimeConfig;
@@ -28,108 +25,13 @@ use lingxi_llm_client::providers::zhipu::realtime::GlmRealtimeSession;
 use lingxi_llm_client::{
     protocol::Secret,
     realtime::{
-        RealtimeAudioFormat, RealtimeClose, RealtimeCodec, RealtimeConnectRequest,
-        RealtimeConnection, RealtimeError, RealtimeEvent, RealtimeFrame, RealtimeInput,
-        RealtimeLimits, RealtimeSink, RealtimeTransport,
+        RealtimeAudioFormat, RealtimeClose, RealtimeCodec, RealtimeConnectRequest, RealtimeDriver,
+        RealtimeError, RealtimeEvent, RealtimeFrame, RealtimeInput, RealtimeLimits,
     },
 };
+use realtime_peer::{fake_transport, transport, FakeTransport};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
-
-type Incoming = Result<RealtimeFrame, RealtimeError>;
-
-struct FakeTransport {
-    incoming: Mutex<Option<BoxStream<'static, Incoming>>>,
-    sent: Arc<Mutex<Vec<RealtimeFrame>>>,
-    request: Arc<Mutex<Option<RealtimeConnectRequest>>>,
-    connect_count: Arc<Mutex<usize>>,
-}
-
-struct FakePeer {
-    incoming: mpsc::UnboundedSender<Incoming>,
-    sent: Arc<Mutex<Vec<RealtimeFrame>>>,
-    request: Arc<Mutex<Option<RealtimeConnectRequest>>>,
-    connect_count: Arc<Mutex<usize>>,
-}
-
-struct FakeSink {
-    sent: Arc<Mutex<Vec<RealtimeFrame>>>,
-}
-
-fn fake_transport(preface: &[Value]) -> (Arc<FakeTransport>, FakePeer) {
-    let (incoming_tx, incoming_rx) = mpsc::unbounded();
-    let prefix = preface
-        .iter()
-        .map(|value| Ok(RealtimeFrame::text(value.to_string())))
-        .collect::<Vec<_>>();
-    let incoming = stream::iter(prefix).chain(incoming_rx).boxed();
-    let sent = Arc::new(Mutex::new(Vec::new()));
-    let request = Arc::new(Mutex::new(None));
-    let connect_count = Arc::new(Mutex::new(0));
-    (
-        Arc::new(FakeTransport {
-            incoming: Mutex::new(Some(incoming)),
-            sent: sent.clone(),
-            request: request.clone(),
-            connect_count: connect_count.clone(),
-        }),
-        FakePeer {
-            incoming: incoming_tx,
-            sent,
-            request,
-            connect_count,
-        },
-    )
-}
-
-#[async_trait]
-impl RealtimeTransport for FakeTransport {
-    async fn connect(
-        &self,
-        request: RealtimeConnectRequest,
-    ) -> Result<RealtimeConnection, RealtimeError> {
-        *self.request.lock().unwrap() = Some(request);
-        *self.connect_count.lock().unwrap() += 1;
-        let incoming = self
-            .incoming
-            .lock()
-            .unwrap()
-            .take()
-            .expect("one connection per fake transport");
-        Ok(RealtimeConnection {
-            outbound: Box::new(FakeSink {
-                sent: self.sent.clone(),
-            }),
-            inbound: incoming,
-        })
-    }
-}
-
-#[async_trait]
-impl RealtimeSink for FakeSink {
-    async fn ping(&mut self, _payload: bytes::Bytes) -> Result<(), RealtimeError> {
-        Err(RealtimeError::InvalidInput {
-            message: "test transport does not support explicit WebSocket Ping frames".into(),
-        })
-    }
-
-    fn abort(&mut self) {
-        // The test transport releases its local state when dropped.
-    }
-
-    async fn send(&mut self, frame: RealtimeFrame) -> Result<(), RealtimeError> {
-        self.sent.lock().unwrap().push(frame);
-        Ok(())
-    }
-
-    async fn close(&mut self, _close: RealtimeClose) -> Result<(), RealtimeError> {
-        Ok(())
-    }
-}
-
-fn transport(transport: Arc<FakeTransport>) -> Arc<dyn RealtimeTransport> {
-    transport
-}
+use std::sync::Arc;
 
 fn route() -> QwenRealtimeRoute {
     QwenRealtimeRoute::new(QwenRealtimeRegion::Beijing, "workspace-abc123").unwrap()
@@ -154,15 +56,27 @@ fn setup_events() -> [Value; 2] {
     ]
 }
 
-fn sent_json(sent: &Arc<Mutex<Vec<RealtimeFrame>>>) -> Vec<Value> {
-    sent.lock()
-        .unwrap()
-        .iter()
-        .map(|frame| match frame {
-            RealtimeFrame::Text(bytes) => serde_json::from_slice(bytes).unwrap(),
-            RealtimeFrame::Binary(_) => panic!("Qwen Realtime events use JSON text frames"),
-        })
-        .collect()
+async fn connect(
+    route: &QwenRealtimeRoute,
+    fake: Arc<FakeTransport>,
+    config: QwenRealtimeConfig,
+) -> (QwenRealtimeSession, RealtimeDriver) {
+    QwenRealtimeSession::connect(
+        transport(fake),
+        route.clone(),
+        scope(route),
+        Secret::from("key".to_owned()),
+        config,
+        limits(),
+    )
+    .await
+    .unwrap()
+}
+
+async fn skip_setup(events: &mut QwenRealtimeEvents) {
+    for _ in 0..2 {
+        let _ = events.next().await;
+    }
 }
 
 fn connect_request(endpoint: &str) -> RealtimeConnectRequest {
@@ -250,7 +164,7 @@ fn regional_routes_scope_workspace_and_per_call_auth_are_bound() {
         );
         assert!(!format!("{request:?}").contains("ephemeral-key"));
 
-        let sent = sent_json(&peer.sent);
+        let sent = peer.sent_json();
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["type"], "session.update");
         assert_eq!(sent[0]["session"]["model"], "qwen3.8-omni-flash-realtime");
@@ -270,27 +184,17 @@ fn clear_audio_uses_qwen_native_input_buffer_event() {
     block_on(async {
         let route = route();
         let (fake, peer) = fake_transport(&setup_events());
-        let (session, driver) = QwenRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("key".to_owned()),
-            QwenRealtimeConfig::default(),
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, QwenRealtimeConfig::default()).await;
         let (control, mut events) = session.into_parts();
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             control.send(RealtimeInput::ClearAudio).unwrap();
             control.close(RealtimeClose::normal("done")).await.unwrap();
         };
         let ((), driver_result) = futures::join!(session_task, driver.run());
         driver_result.unwrap();
 
-        let sent = sent_json(&peer.sent);
+        let sent = peer.sent_json();
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[1], json!({"type":"input_audio_buffer.clear"}));
     });
@@ -305,20 +209,10 @@ fn manual_audio_image_text_and_cancel_use_qwen_wire_events() {
         config.turn_detection = QwenRealtimeTurnDetection::Manual;
         config.output_mode = QwenRealtimeOutputMode::Text;
         config.enable_input_audio_transcription = false;
-        let (session, driver) = QwenRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("key".to_owned()),
-            config,
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, config).await;
         let (control, mut events) = session.into_parts();
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             control
                 .send(RealtimeInput::Audio {
                     data: Bytes::from_static(&[1, 2, 3, 4]),
@@ -342,7 +236,7 @@ fn manual_audio_image_text_and_cancel_use_qwen_wire_events() {
         let ((), driver_result) = futures::join!(session_task, driver.run());
         driver_result.unwrap();
 
-        let sent = sent_json(&peer.sent);
+        let sent = peer.sent_json();
         assert_eq!(sent[0]["session"]["modalities"], json!(["text"]));
         assert_eq!(sent[0]["session"]["turn_detection"], Value::Null);
         assert_eq!(
@@ -372,20 +266,10 @@ fn vad_mode_rejects_manual_boundaries_and_image_frames_require_audio_first() {
     block_on(async {
         let route = route();
         let (fake, peer) = fake_transport(&setup_events());
-        let (session, driver) = QwenRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("key".to_owned()),
-            QwenRealtimeConfig::default(),
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, QwenRealtimeConfig::default()).await;
         let (control, mut events) = session.into_parts();
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             let image = RealtimeInput::Image {
                 data: Bytes::from_static(&[0xff, 0xd8, 0xff]),
                 mime_type: "image/jpeg".into(),
@@ -439,7 +323,7 @@ fn vad_mode_rejects_manual_boundaries_and_image_frames_require_audio_first() {
         };
         let ((), driver_result) = futures::join!(session_task, driver.run());
         driver_result.unwrap();
-        let sent = sent_json(&peer.sent);
+        let sent = peer.sent_json();
         assert_eq!(sent.len(), 3);
         assert_eq!(sent[1]["type"], "input_audio_buffer.append");
         assert_eq!(sent[2]["type"], "response.cancel");
@@ -451,16 +335,7 @@ fn output_audio_text_transcript_usage_and_native_errors_are_typed() {
     block_on(async {
         let route = route();
         let (fake, peer) = fake_transport(&setup_events());
-        let (session, driver) = QwenRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("key".to_owned()),
-            QwenRealtimeConfig::default(),
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, QwenRealtimeConfig::default()).await;
         let (control, mut events) = session.into_parts();
         for message in [
             json!({"type":"response.audio.delta","response_id":"resp-1","item_id":"item-1","output_index":0,"content_index":0,"delta":"AQIDBA=="}),
@@ -476,8 +351,7 @@ fn output_audio_text_transcript_usage_and_native_errors_are_typed() {
                 .unwrap();
         }
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             assert!(matches!(
                 events.next().await,
                 Some(QwenRealtimeEvent::AudioDelta {
@@ -529,21 +403,11 @@ fn unexpected_disconnect_and_invalid_audio_delta_are_reported_without_replay() {
     block_on(async {
         let route = route();
         let (fake, peer) = fake_transport(&setup_events());
-        let (session, driver) = QwenRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("key".to_owned()),
-            QwenRealtimeConfig::default(),
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, QwenRealtimeConfig::default()).await;
         let (control, mut events) = session.into_parts();
         peer.incoming.close_channel();
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             assert!(matches!(
                 events.next().await,
                 Some(QwenRealtimeEvent::Realtime(
@@ -560,16 +424,7 @@ fn unexpected_disconnect_and_invalid_audio_delta_are_reported_without_replay() {
         assert_eq!(*peer.connect_count.lock().unwrap(), 1);
 
         let (fake, peer) = fake_transport(&setup_events());
-        let (session, driver) = QwenRealtimeSession::connect(
-            transport(fake),
-            route.clone(),
-            scope(&route),
-            Secret::from("key".to_owned()),
-            QwenRealtimeConfig::default(),
-            limits(),
-        )
-        .await
-        .unwrap();
+        let (session, driver) = connect(&route, fake, QwenRealtimeConfig::default()).await;
         let (control, mut events) = session.into_parts();
         peer.incoming
             .unbounded_send(Ok(RealtimeFrame::text(
@@ -577,8 +432,7 @@ fn unexpected_disconnect_and_invalid_audio_delta_are_reported_without_replay() {
             )))
             .unwrap();
         let session_task = async move {
-            let _ = events.next().await;
-            let _ = events.next().await;
+            skip_setup(&mut events).await;
             assert!(matches!(
                 events.next().await,
                 Some(QwenRealtimeEvent::Realtime(RealtimeEvent::ProviderError {

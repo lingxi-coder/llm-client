@@ -1,3 +1,7 @@
+#[path = "support/minimax_voice.rs"]
+mod minimax_voice;
+use minimax_voice::voice_reference;
+
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::{
@@ -7,8 +11,7 @@ use futures::{
     FutureExt, StreamExt,
 };
 use lingxi_llm_client::{
-    files::provider_file_endpoint_fingerprint,
-    protocol::{ProviderId, Secret},
+    protocol::Secret,
     providers::minimax::streaming_tts::{
         MiniMaxStreamingTtsAudioFormat, MiniMaxStreamingTtsConfig, MiniMaxStreamingTtsEmotion,
         MiniMaxStreamingTtsError, MiniMaxStreamingTtsEvent, MiniMaxStreamingTtsLimits,
@@ -21,7 +24,6 @@ use lingxi_llm_client::{
     providers::minimax::tts::MiniMaxTtsRegion,
     providers::minimax::voices::{
         MiniMaxVoiceKind, MiniMaxVoiceLanguageBoost, MiniMaxVoiceRef, MiniMaxVoicesRegion,
-        MiniMaxVoicesScope,
     },
     realtime::{
         RealtimeClose, RealtimeConnectRequest, RealtimeConnection, RealtimeError, RealtimeFrame,
@@ -270,26 +272,6 @@ fn request() -> MiniMaxStreamingTtsRequest {
         latex_read: None,
     };
     request
-}
-
-fn voice_reference(
-    provider_id: &str,
-    profile_name: &str,
-    endpoint_root: &str,
-    account_scope: &str,
-    region: MiniMaxVoicesRegion,
-) -> MiniMaxVoiceRef {
-    MiniMaxVoiceRef {
-        scope: MiniMaxVoicesScope {
-            provider_id: ProviderId::new(provider_id),
-            profile_name: profile_name.to_owned(),
-            endpoint_fingerprint: provider_file_endpoint_fingerprint(endpoint_root),
-            account_scope: account_scope.to_owned(),
-            region,
-        },
-        kind: MiniMaxVoiceKind::Cloned,
-        voice_id: "created-voice-17".into(),
-    }
 }
 
 fn limits() -> MiniMaxStreamingTtsLimits {

@@ -1,66 +1,24 @@
-use async_trait::async_trait;
-use bytes::Bytes;
-use futures::StreamExt;
+#[path = "support/knowledge_http.rs"]
+mod knowledge_http;
+
+use knowledge_http::{Mock, Reply};
 use lingxi_llm_client::{
-    protocol::{LlmError, Secret},
+    protocol::Secret,
     providers::qwen::knowledge::{
         QwenKnowledgeCategoryRef, QwenKnowledgeCategoryType, QwenKnowledgeConnectorCreateRequest,
         QwenKnowledgeConnectorLookup, QwenKnowledgeDispatch, QwenKnowledgeError,
         QwenKnowledgeOssImportFile, QwenKnowledgeOssImportRequest, QwenKnowledgeParser,
         QwenKnowledgeParserConfig, QwenKnowledgeRegion, QwenKnowledgeScope, QwenKnowledgeService,
     },
-    transport::{HttpRequest, StreamResponse, Transport},
 };
 use serde_json::{json, Value};
-use std::{collections::VecDeque, sync::Mutex};
 
-enum Reply {
-    Json { status: u16, body: Value },
-    Failure,
-}
-
-struct Mock {
-    replies: Mutex<VecDeque<Reply>>,
-    requests: Mutex<Vec<HttpRequest>>,
-}
-
-impl Mock {
-    fn new(replies: impl IntoIterator<Item = Reply>) -> Self {
-        Self {
-            replies: Mutex::new(replies.into_iter().collect()),
-            requests: Mutex::new(Vec::new()),
-        }
-    }
-}
-
-#[async_trait]
-impl Transport for Mock {
-    async fn send(&self, request: HttpRequest) -> Result<StreamResponse, LlmError> {
-        self.requests.lock().unwrap().push(request);
-        match self
-            .replies
-            .lock()
-            .unwrap()
-            .pop_front()
-            .expect("unexpected HTTP request")
-        {
-            Reply::Json { status, body } => {
-                let bytes = serde_json::to_vec(&body).unwrap();
-                Ok(StreamResponse {
-                    status,
-                    headers: vec![("x-request-id".into(), "header-qwen-connector-1".into())],
-                    body: futures::stream::once(async move { Ok(Bytes::from(bytes)) }).boxed(),
-                })
-            }
-            Reply::Failure => Err(LlmError::TransportTimeout {
-                message: "mock timeout after request dispatch".into(),
-            }),
-        }
-    }
+fn mock_http(replies: impl IntoIterator<Item = Reply>) -> Mock {
+    Mock::new("header-qwen-connector-1", replies)
 }
 
 fn reply(body: Value) -> Reply {
-    Reply::Json { status: 200, body }
+    Reply::Response { status: 200, body }
 }
 
 fn scope(account: &str) -> QwenKnowledgeScope {
@@ -88,7 +46,7 @@ fn create_response(connector_id: &str) -> Value {
 
 #[tokio::test]
 async fn create_connector_uses_documented_file_shape_and_binds_result_scope() {
-    let mock = Mock::new([reply(create_response("conn_abc123"))]);
+    let mock = mock_http([reply(create_response("conn_abc123"))]);
     let service = service(&mock, "acct-1");
     let request = QwenKnowledgeConnectorCreateRequest::new(
         "Product docs",
@@ -127,7 +85,7 @@ async fn create_connector_uses_documented_file_shape_and_binds_result_scope() {
 
 #[tokio::test]
 async fn custom_connector_and_get_by_name_use_documented_fields_and_status_only_sample() {
-    let mock = Mock::new([
+    let mock = mock_http([
         reply(create_response("conn_custom_1")),
         reply(json!({
             "code":"Success",
@@ -181,7 +139,7 @@ async fn custom_connector_and_get_by_name_use_documented_fields_and_status_only_
 
 #[tokio::test]
 async fn connector_id_lookup_is_typed_and_cross_scope_is_rejected_before_http() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = service(&mock, "acct-1");
     let foreign = scope("acct-2").connector_ref("conn_foreign").unwrap();
     let error = service
@@ -198,7 +156,7 @@ async fn connector_id_lookup_is_typed_and_cross_scope_is_rejected_before_http() 
 
 #[tokio::test]
 async fn oss_import_encodes_parser_tags_and_file_ids_as_scoped_refs() {
-    let mock = Mock::new([reply(json!({
+    let mock = mock_http([reply(json!({
         "code":"Success",
         "status_code":200,
         "requestId":"request-import-1",
@@ -254,7 +212,7 @@ async fn oss_import_encodes_parser_tags_and_file_ids_as_scoped_refs() {
 
 #[tokio::test]
 async fn empty_import_data_is_preserved_without_inventing_a_job_or_file_ids() {
-    let mock = Mock::new([reply(json!({
+    let mock = mock_http([reply(json!({
         "code":"Success","status_code":200,"requestId":"request-empty-1","data":{}
     }))]);
     let service = service(&mock, "acct-1");
@@ -277,7 +235,7 @@ async fn empty_import_data_is_preserved_without_inventing_a_job_or_file_ids() {
 
 #[tokio::test]
 async fn documented_input_limits_and_session_parser_rules_fail_before_dispatch() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = service(&mock, "acct-1");
     let too_many_files = (0..11)
         .map(|index| {
@@ -326,7 +284,7 @@ async fn documented_input_limits_and_session_parser_rules_fail_before_dispatch()
 
 #[tokio::test]
 async fn typed_oss_category_refs_retain_scope_and_reject_forged_fingerprints() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = service(&mock, "acct-1");
     let foreign = scope("acct-2").category_ref("cate_1").unwrap();
     let foreign_request = QwenKnowledgeOssImportRequest::for_category(
@@ -361,7 +319,7 @@ async fn typed_oss_category_refs_retain_scope_and_reject_forged_fingerprints() {
 
 #[tokio::test]
 async fn mutation_transport_and_malformed_response_errors_never_retry() {
-    let timeout = Mock::new([Reply::Failure]);
+    let timeout = mock_http([Reply::Timeout("mock timeout after request dispatch")]);
     let error = service(&timeout, "acct-1")
         .import_files_from_oss(
             &QwenKnowledgeOssImportRequest::new(
@@ -378,7 +336,7 @@ async fn mutation_transport_and_malformed_response_errors_never_retry() {
     assert_eq!(error.dispatch(), QwenKnowledgeDispatch::Unknown);
     assert_eq!(timeout.requests.lock().unwrap().len(), 1);
 
-    let malformed = Mock::new([reply(json!({
+    let malformed = mock_http([reply(json!({
         "code":"Success","status_code":200,"requestId":"request-missing-id","data":{}
     }))]);
     let error = service(&malformed, "acct-1")

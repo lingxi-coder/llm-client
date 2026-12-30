@@ -1,6 +1,7 @@
-use async_trait::async_trait;
-use bytes::Bytes;
-use futures::StreamExt;
+#[path = "support/knowledge_http.rs"]
+mod knowledge_http;
+
+use knowledge_http::{Mock, Reply};
 use lingxi_llm_client::{
     protocol::{LlmError, Secret},
     providers::qwen::knowledge::{
@@ -8,58 +9,15 @@ use lingxi_llm_client::{
         QwenKnowledgeDispatch, QwenKnowledgeError, QwenKnowledgeRegion, QwenKnowledgeScope,
         QwenKnowledgeService,
     },
-    transport::{HttpRequest, StreamResponse, Transport},
 };
 use serde_json::{json, Value};
-use std::{collections::VecDeque, sync::Mutex};
 
-enum MockReply {
-    Response { status: u16, body: Value },
-    Failure,
+fn mock_http(replies: impl IntoIterator<Item = Reply>) -> Mock {
+    Mock::new("category-header-id", replies)
 }
 
-struct Mock {
-    replies: Mutex<VecDeque<MockReply>>,
-    requests: Mutex<Vec<HttpRequest>>,
-}
-
-impl Mock {
-    fn new(replies: impl IntoIterator<Item = MockReply>) -> Self {
-        Self {
-            replies: Mutex::new(replies.into_iter().collect()),
-            requests: Mutex::new(Vec::new()),
-        }
-    }
-}
-
-#[async_trait]
-impl Transport for Mock {
-    async fn send(&self, request: HttpRequest) -> Result<StreamResponse, LlmError> {
-        self.requests.lock().unwrap().push(request);
-        match self
-            .replies
-            .lock()
-            .unwrap()
-            .pop_front()
-            .expect("unexpected HTTP request")
-        {
-            MockReply::Response { status, body } => {
-                let bytes = serde_json::to_vec(&body).unwrap();
-                Ok(StreamResponse {
-                    status,
-                    headers: vec![("x-request-id".into(), "category-header-id".into())],
-                    body: futures::stream::once(async move { Ok(Bytes::from(bytes)) }).boxed(),
-                })
-            }
-            MockReply::Failure => Err(LlmError::TransportTimeout {
-                message: "mock timeout after category request dispatch".into(),
-            }),
-        }
-    }
-}
-
-fn response(status: u16, body: Value) -> MockReply {
-    MockReply::Response { status, body }
+fn response(status: u16, body: Value) -> Reply {
+    Reply::Response { status, body }
 }
 
 fn success(data: Value) -> Value {
@@ -97,7 +55,7 @@ fn make_service<'a>(
 
 #[tokio::test]
 async fn list_categories_sends_current_filter_fields_and_preserves_native_rows() {
-    let mock = Mock::new([response(
+    let mock = mock_http([response(
         200,
         success(json!({
             "hasNext":false,
@@ -162,7 +120,7 @@ async fn list_categories_sends_current_filter_fields_and_preserves_native_rows()
 
 #[tokio::test]
 async fn list_categories_returns_cursor_and_rejects_nonprogressing_or_duplicate_pages() {
-    let mock = Mock::new([
+    let mock = mock_http([
         response(
             200,
             success(json!({
@@ -228,7 +186,7 @@ async fn list_categories_returns_cursor_and_rejects_nonprogressing_or_duplicate_
             QwenKnowledgeCategoryListRequest::new(),
         ),
     ] {
-        let mock = Mock::new([response(200, success(data))]);
+        let mock = mock_http([response(200, success(data))]);
         let service = make_service(&mock, QwenKnowledgeRegion::Beijing, "account-1");
         let error = service
             .list_categories(&request, &request_options())
@@ -240,7 +198,7 @@ async fn list_categories_returns_cursor_and_rejects_nonprogressing_or_duplicate_
 
 #[tokio::test]
 async fn create_category_encodes_optional_parent_and_connector_and_returns_scoped_ref() {
-    let mock = Mock::new([response(
+    let mock = mock_http([response(
         200,
         success(json!({
             "categoryId":"cate_created_1",
@@ -284,7 +242,7 @@ async fn create_category_encodes_optional_parent_and_connector_and_returns_scope
 
 #[tokio::test]
 async fn create_category_validates_name_and_parent_scope_before_dispatch() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = make_service(&mock, QwenKnowledgeRegion::Beijing, "account-1");
     let other_scope = scope(
         QwenKnowledgeRegion::Beijing,
@@ -359,7 +317,7 @@ async fn create_category_validates_name_and_parent_scope_before_dispatch() {
 
 #[tokio::test]
 async fn delete_category_uses_scoped_reference_and_retains_native_response() {
-    let mock = Mock::new([response(
+    let mock = mock_http([response(
         200,
         success(json!({"categoryId":"cate_delete_1"})),
     )]);
@@ -395,7 +353,7 @@ async fn category_scope_errors_and_unconfirmed_mutations_never_retry() {
     )
     .category_ref("cate_foreign_1")
     .unwrap();
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = make_service(&mock, QwenKnowledgeRegion::Beijing, "account-1");
     let error = service
         .delete_category(&foreign, &request_options())
@@ -410,9 +368,9 @@ async fn category_scope_errors_and_unconfirmed_mutations_never_retry() {
     for reply in [
         response(200, success(json!({"categoryId":"cate_other_1"}))),
         response(200, success(json!({}))),
-        MockReply::Failure,
+        Reply::Timeout("mock timeout after category request dispatch"),
     ] {
-        let mock = Mock::new([reply]);
+        let mock = mock_http([reply]);
         let service = make_service(&mock, QwenKnowledgeRegion::Beijing, "account-1");
         let category = service.scope().category_ref("cate_delete_1").unwrap();
         let error = service
@@ -423,7 +381,9 @@ async fn category_scope_errors_and_unconfirmed_mutations_never_retry() {
         assert_eq!(mock.requests.lock().unwrap().len(), 1);
     }
 
-    let mock = Mock::new([MockReply::Failure]);
+    let mock = mock_http([Reply::Timeout(
+        "mock timeout after category request dispatch",
+    )]);
     let service = make_service(&mock, QwenKnowledgeRegion::Beijing, "account-1");
     let error = service
         .create_category(
@@ -440,7 +400,7 @@ async fn category_scope_errors_and_unconfirmed_mutations_never_retry() {
         json!({"categoryId":"not valid"}),
         json!({"categoryId":"cate_created_1","categoryName":false}),
     ] {
-        let mock = Mock::new([response(200, success(data))]);
+        let mock = mock_http([response(200, success(data))]);
         let service = make_service(&mock, QwenKnowledgeRegion::Beijing, "account-1");
         let error = service
             .create_category(
@@ -459,7 +419,7 @@ async fn category_scope_errors_and_unconfirmed_mutations_never_retry() {
 
 #[tokio::test]
 async fn unsupported_region_is_rejected_before_category_http_dispatch() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = make_service(&mock, QwenKnowledgeRegion::Singapore, "account-1");
     let error = service
         .list_categories(&QwenKnowledgeCategoryListRequest::new(), &request_options())

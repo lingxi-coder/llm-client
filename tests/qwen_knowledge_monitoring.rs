@@ -1,48 +1,23 @@
-use async_trait::async_trait;
-use bytes::Bytes;
-use futures::StreamExt;
+#[path = "support/knowledge_http.rs"]
+mod knowledge_http;
+
+use knowledge_http::{Mock, Reply};
 use lingxi_llm_client::{
     protocol::{LlmError, Secret},
     providers::qwen::knowledge::{
         monitoring::{QwenKnowledgeMonitoringRequest, QwenKnowledgeMonitoringResult},
         QwenKnowledgeError, QwenKnowledgeRegion, QwenKnowledgeScope, QwenKnowledgeService,
     },
-    transport::{HttpRequest, StreamResponse, Transport},
 };
 use serde_json::{json, Value};
-use std::{collections::VecDeque, sync::Mutex};
 
-struct Mock {
-    replies: Mutex<VecDeque<(u16, Value)>>,
-    requests: Mutex<Vec<HttpRequest>>,
-}
-
-impl Mock {
-    fn new(replies: impl IntoIterator<Item = (u16, Value)>) -> Self {
-        Self {
-            replies: Mutex::new(replies.into_iter().collect()),
-            requests: Mutex::new(Vec::new()),
-        }
-    }
-}
-
-#[async_trait]
-impl Transport for Mock {
-    async fn send(&self, request: HttpRequest) -> Result<StreamResponse, LlmError> {
-        self.requests.lock().unwrap().push(request);
-        let (status, body) = self
-            .replies
-            .lock()
-            .unwrap()
-            .pop_front()
-            .expect("unexpected HTTP request");
-        let body = serde_json::to_vec(&body).unwrap();
-        Ok(StreamResponse {
-            status,
-            headers: vec![("x-request-id".into(), "monitor-header-id".into())],
-            body: futures::stream::once(async move { Ok(Bytes::from(body)) }).boxed(),
-        })
-    }
+fn mock_http(replies: impl IntoIterator<Item = (u16, Value)>) -> Mock {
+    Mock::new(
+        "monitor-header-id",
+        replies
+            .into_iter()
+            .map(|(status, body)| Reply::Response { status, body }),
+    )
 }
 
 fn success(data: Value) -> Value {
@@ -96,7 +71,7 @@ async fn monitoring_uses_the_documented_post_contract_and_preserves_raw_data() {
         },
         "provider_future_field": {"preserved": true}
     });
-    let mock = Mock::new([(200, success(monitoring_data.clone()))]);
+    let mock = mock_http([(200, success(monitoring_data.clone()))]);
     let service = service(&mock, "acct-1", "llm-workspace-1");
     let knowledge = service.knowledge_ref("index-123").unwrap();
     let request = QwenKnowledgeMonitoringRequest::new(1_780_900_000, 1_783_492_000);
@@ -141,7 +116,7 @@ async fn monitoring_uses_the_documented_post_contract_and_preserves_raw_data() {
 
 #[tokio::test]
 async fn accepts_the_official_monitoring_success_sample_without_success_boolean() {
-    let mock = Mock::new([(
+    let mock = mock_http([(
         200,
         json!({
             "code":"Success",
@@ -171,7 +146,7 @@ async fn accepts_the_official_monitoring_success_sample_without_success_boolean(
 
 #[tokio::test]
 async fn monitoring_rejects_cross_scope_references_before_sending() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = service(&mock, "acct-1", "llm-workspace-1");
     let foreign_knowledge = scope("acct-2", "llm-workspace-2")
         .knowledge_ref("index-foreign")
@@ -192,7 +167,7 @@ async fn monitoring_rejects_cross_scope_references_before_sending() {
 
 #[tokio::test]
 async fn monitoring_rejects_invalid_windows_before_sending() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = service(&mock, "acct-1", "llm-workspace-1");
     let knowledge = service.knowledge_ref("index-123").unwrap();
     let too_long = QwenKnowledgeMonitoringRequest::new(0, 30 * 24 * 60 * 60 + 1);
@@ -212,7 +187,7 @@ async fn monitoring_rejects_invalid_windows_before_sending() {
 async fn monitoring_requires_the_documented_data_object_and_keeps_response_context() {
     let mut body = success(Value::Null);
     body.as_object_mut().unwrap().remove("data");
-    let mock = Mock::new([(200, body.clone())]);
+    let mock = mock_http([(200, body.clone())]);
     let service = service(&mock, "acct-1", "llm-workspace-1");
     let knowledge = service.knowledge_ref("index-123").unwrap();
     let request = QwenKnowledgeMonitoringRequest::new(1_780_900_000, 1_780_900_060);

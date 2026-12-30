@@ -9,6 +9,10 @@
 //! Gate 31 is here too: this wire has two distinct ways of saying "the
 //! transcript no longer fits", and both have to become `ContextOverflow`.
 
+#[path = "support/wire_inputs.rs"]
+mod wire_inputs;
+use wire_inputs::route;
+
 #[path = "support/wire_api.rs"]
 mod wire_api;
 
@@ -17,13 +21,10 @@ mod json_payload_fixture;
 
 use lingxi_llm_client::codecs::anthropic::classify_error;
 use lingxi_llm_client::protocol::{
-    ChatRequest, ContentBlock, ConversationMessage, FailoverTriggers, LlmError, MessageRole,
-    ModelCapabilitySupport, ProviderId, ProviderProfile, StopReason, StreamEvent, ThinkingConfig,
-    ToolChoice, ToolUseId, Usage,
+    ChatRequest, ContentBlock, ConversationMessage, LlmError, MessageRole, ProviderProfile,
+    StopReason, StreamEvent, ThinkingConfig, ToolUseId, Usage,
 };
-use lingxi_llm_client::{
-    AnthropicMessagesCodec, HttpResponse, PricingModelRef, RequestOptions, ResolvedRoute, WireCodec,
-};
+use lingxi_llm_client::{AnthropicMessagesCodec, HttpResponse, RequestOptions, WireCodec};
 use serde_json::{json, Value};
 
 fn profile(extra: Value) -> ProviderProfile {
@@ -39,48 +40,14 @@ fn profile(extra: Value) -> ProviderProfile {
     .unwrap()
 }
 
-fn route() -> ResolvedRoute {
-    ResolvedRoute {
-        provider_id: ProviderId::new("acme"),
-        profile_name: "acme".to_owned(),
-        request_model: "wire-m".to_owned(),
-        display_model: "m".to_owned(),
-        pricing_model: PricingModelRef {
-            pricing_provider_id: ProviderId::new("acme"),
-            billing_model: "wire-m".to_owned(),
-            request_model: "wire-m".to_owned(),
-            display_model: "m".to_owned(),
-        },
-        capability_support: ModelCapabilitySupport::default(),
-        connection_chain: vec![],
-        failover: FailoverTriggers::default(),
-    }
-}
-
 fn request(content: Vec<ContentBlock>) -> ChatRequest {
     ChatRequest {
-        prompt_cache: Default::default(),
-        output_format: Default::default(),
-        controls: Default::default(),
-        service_tier: None,
-        model: "m".to_owned(),
-        model_source: None,
-        native_options: Vec::new(),
-        hosted_tools: vec![],
-        continuation: None,
-        system: vec![],
-        messages: vec![ConversationMessage {
+        max_tokens: Some(4096),
+        ..wire_inputs::request(vec![ConversationMessage {
             native_options: Vec::new(),
             role: MessageRole::Assistant,
             content,
-        }],
-        tools: vec![],
-        tool_choice: ToolChoice::Auto,
-        max_tokens: Some(4096),
-        temperature: None,
-        thinking: None,
-        stop_sequences: vec![],
-        metadata: lingxi_llm_client::protocol::JsonPayload::default(),
+        }])
     }
 }
 
@@ -93,7 +60,7 @@ fn encode(req: &ChatRequest, extra: Value) -> Result<Value, LlmError> {
             &RequestOptions::default(),
         ),
     )?;
-    Ok(serde_json::from_slice(&http.body).unwrap())
+    Ok(wire_inputs::body(&http))
 }
 
 fn decode_stream(frames: &[&str]) -> Vec<StreamEvent> {

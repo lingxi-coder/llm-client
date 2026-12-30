@@ -1,6 +1,7 @@
-use async_trait::async_trait;
-use bytes::Bytes;
-use futures::StreamExt;
+#[path = "support/knowledge_http.rs"]
+mod knowledge_http;
+
+use knowledge_http::{Mock, Reply};
 use lingxi_llm_client::{
     protocol::{LlmError, Secret},
     providers::qwen::knowledge::{
@@ -8,54 +9,11 @@ use lingxi_llm_client::{
         QwenKnowledgeError, QwenKnowledgeListChunksRequest, QwenKnowledgeRegion,
         QwenKnowledgeScope, QwenKnowledgeService, QwenKnowledgeUpdateChunkRequest,
     },
-    transport::{HttpRequest, StreamResponse, Transport},
 };
 use serde_json::{json, Value};
-use std::{collections::VecDeque, sync::Mutex};
 
-enum MockReply {
-    Response { status: u16, body: Value },
-    TransportFailure,
-}
-
-struct Mock {
-    replies: Mutex<VecDeque<MockReply>>,
-    requests: Mutex<Vec<HttpRequest>>,
-}
-
-impl Mock {
-    fn new(replies: impl IntoIterator<Item = MockReply>) -> Self {
-        Self {
-            replies: Mutex::new(replies.into_iter().collect()),
-            requests: Mutex::new(Vec::new()),
-        }
-    }
-}
-
-#[async_trait]
-impl Transport for Mock {
-    async fn send(&self, request: HttpRequest) -> Result<StreamResponse, LlmError> {
-        self.requests.lock().unwrap().push(request);
-        match self
-            .replies
-            .lock()
-            .unwrap()
-            .pop_front()
-            .expect("unexpected HTTP request")
-        {
-            MockReply::Response { status, body } => {
-                let bytes = serde_json::to_vec(&body).unwrap();
-                Ok(StreamResponse {
-                    status,
-                    headers: vec![("x-request-id".into(), "req-qwen-chunk-1".into())],
-                    body: futures::stream::once(async move { Ok(Bytes::from(bytes)) }).boxed(),
-                })
-            }
-            MockReply::TransportFailure => Err(LlmError::TransportTimeout {
-                message: "mock timeout after request dispatch".into(),
-            }),
-        }
-    }
+fn mock_http(replies: impl IntoIterator<Item = Reply>) -> Mock {
+    Mock::new("req-qwen-chunk-1", replies)
 }
 
 fn make_service<'a>(mock: &'a Mock, account: &str) -> QwenKnowledgeService<'a> {
@@ -83,7 +41,7 @@ fn success(data: Value) -> Value {
 
 #[tokio::test]
 async fn lists_typed_chunks_with_provider_page_fields_and_document_scope() {
-    let mock = Mock::new([MockReply::Response {
+    let mock = mock_http([Reply::Response {
         status: 200,
         body: success(json!({
             "total":37,
@@ -142,7 +100,7 @@ async fn lists_typed_chunks_with_provider_page_fields_and_document_scope() {
 
 #[tokio::test]
 async fn filtered_list_rejects_a_chunk_from_another_document_and_keeps_request_id() {
-    let mock = Mock::new([MockReply::Response {
+    let mock = mock_http([Reply::Response {
         status: 200,
         body: success(json!({
             "total":1,
@@ -180,12 +138,12 @@ async fn filtered_list_rejects_a_chunk_from_another_document_and_keeps_request_i
 
 #[tokio::test]
 async fn adds_updates_and_deletes_with_document_and_chunk_scope() {
-    let mock = Mock::new([
-        MockReply::Response {
+    let mock = mock_http([
+        Reply::Response {
             status: 200,
             body: success(json!({})),
         },
-        MockReply::Response {
+        Reply::Response {
             status: 200,
             body: json!({
                 "code":"Success",
@@ -193,7 +151,7 @@ async fn adds_updates_and_deletes_with_document_and_chunk_scope() {
                 "request_id":"update-sample-request"
             }),
         },
-        MockReply::Response {
+        Reply::Response {
             status: 200,
             body: json!({
                 "code":"Success",
@@ -294,7 +252,7 @@ async fn adds_updates_and_deletes_with_document_and_chunk_scope() {
 
 #[tokio::test]
 async fn rejects_invalid_limits_and_cross_scope_refs_before_http() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = make_service(&mock, "account-a");
     let knowledge = service.knowledge_ref("index-1").unwrap();
     let document = knowledge.document_ref("file-7").unwrap();
@@ -350,7 +308,7 @@ async fn rejects_invalid_limits_and_cross_scope_refs_before_http() {
 
 #[tokio::test]
 async fn update_requires_a_chunk_reference_bound_to_its_document() {
-    let mock = Mock::new([]);
+    let mock = mock_http([]);
     let service = make_service(&mock, "account-a");
     let knowledge = service.knowledge_ref("index-1").unwrap();
     let chunk =
@@ -372,7 +330,7 @@ async fn update_requires_a_chunk_reference_bound_to_its_document() {
 
 #[tokio::test]
 async fn interrupted_mutation_is_unknown_and_is_not_retried() {
-    let mock = Mock::new([MockReply::TransportFailure]);
+    let mock = mock_http([Reply::Timeout("mock timeout after request dispatch")]);
     let service = make_service(&mock, "account-a");
     let knowledge = service.knowledge_ref("index-1").unwrap();
     let error = service
@@ -396,8 +354,8 @@ async fn interrupted_mutation_is_unknown_and_is_not_retried() {
 
 #[tokio::test]
 async fn chunk_mutations_reject_explicit_failure_and_contradictory_business_status() {
-    let mock = Mock::new([
-        MockReply::Response {
+    let mock = mock_http([
+        Reply::Response {
             status: 200,
             body: json!({
                 "code":"Success",
@@ -406,7 +364,7 @@ async fn chunk_mutations_reject_explicit_failure_and_contradictory_business_stat
                 "request_id":"explicit-failure"
             }),
         },
-        MockReply::Response {
+        Reply::Response {
             status: 200,
             body: json!({
                 "code":"Success",
@@ -460,7 +418,7 @@ async fn chunk_mutations_reject_explicit_failure_and_contradictory_business_stat
 
 #[tokio::test]
 async fn status_only_success_is_not_accepted_for_add_chunk() {
-    let mock = Mock::new([MockReply::Response {
+    let mock = mock_http([Reply::Response {
         status: 200,
         body: json!({
             "code":"Success",

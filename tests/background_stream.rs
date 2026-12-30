@@ -7,6 +7,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[path = "support/background_client.rs"]
+mod background_client;
+use background_client::{options, request};
+
 #[path = "support/json_payload_fixture.rs"]
 mod json_payload_fixture;
 
@@ -38,34 +42,12 @@ impl Transport for Mock {
         })
     }
 }
-fn profile() -> ProviderProfile {
-    serde_json::from_value(json!({
-        "provider_id":"openai", "profile_name":"openai", "base_url":"https://api.openai.com/v1",
-        "protocol":"open_ai_responses", "auth":"none",
-        "extra":{"supports_previous_response_id":true},
-        "models":[{"display_model":"test","request_model":"test","billing_model":"test"}],
-        "background":{"mode":"enabled","value":{"endpoint":"https://api.openai.com/v1/responses","auth":{"type":"bearer"}}}
-    })).unwrap()
-}
-fn request() -> ChatRequest {
-    serde_json::from_value(json!({"model":"test","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]})).unwrap()
-}
-fn options(scope: &str) -> RequestOptions {
-    RequestOptions {
-        account_scope: Some(scope.into()),
-        credential: Some(Secret::new("key".into())),
-        ..Default::default()
-    }
-}
 fn setup(replies: Vec<Reply>) -> (LlmClient, Arc<Mock>) {
     let mock = Arc::new(Mock {
         replies: Mutex::new(replies.into()),
         requests: Mutex::new(vec![]),
     });
-    let client = LlmClientBuilder::with_transport(mock.clone(), &[profile()])
-        .with_region(Region::International)
-        .build()
-        .unwrap();
+    let client = background_client::client(mock.clone());
     (client, mock)
 }
 fn event(kind: &str, seq: u64, with_id: bool) -> Vec<u8> {
